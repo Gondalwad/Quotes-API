@@ -26,4 +26,6 @@ await using (var scope = app.Services.CreateAsyncScope())
 // Map API endpoints
 app.MapQuoteEndpoints();
 
+app.MapCollectionEndpoints();
+
 app.Run();

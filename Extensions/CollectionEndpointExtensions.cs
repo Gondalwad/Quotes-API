@@ -1,0 +1,122 @@
+using QuotesApi.Models;
+using QuotesApi.Repositories;
+
+namespace QuotesApi.Extensions;
+
+public static class CollectionEndpointExtensions
+{
+    public static WebApplication MapCollectionEndpoints(
+        this WebApplication app)
+    {
+        var group = app.MapGroup("/api/collections");
+
+        group.MapPost("/", CreateCollection);
+
+        group.MapPost("/{id:int}/items", AddItem);
+
+        group.MapDelete("/{id:int}/items/{quoteId:int}", RemoveItem);
+
+        return app;
+    }
+
+    private static async Task<IResult> CreateCollection(
+        CreateCollectionRequest request,
+        ICollectionRepository repository,
+        CancellationToken cancellationToken)
+    {
+        Collection collection;
+
+        try
+        {
+            collection = new Collection(
+                request.Name, request.OwnerId);
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.ValidationProblem(
+                new Dictionary<string, string[]>
+                {
+                    ["name"] = new[] { ex.Message }
+                });
+        }
+
+        await repository.AddAsync(
+            collection, cancellationToken);
+
+        return Results.Created(
+            $"/api/collections/{collection.Id}",
+            collection);
+    }
+
+    private static async Task<IResult> AddItem(
+        int id,
+        AddCollectionItemRequest request,
+        ICollectionRepository repository,
+        IQuoteRepository quoteRepository,
+        CancellationToken cancellationToken)
+    {
+        var collection = await repository.GetByIdAsync(
+            id, cancellationToken);
+
+        if (collection == null)
+        {
+            return Results.NotFound("Collection not found.");
+        }
+
+        var quote = await quoteRepository.GetByIdAsync(
+            request.QuoteId, cancellationToken);
+
+        if (quote == null)
+        {
+            return Results.NotFound("Quote not found.");
+        }
+
+        try
+        {
+            collection.AddItem(request.QuoteId);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.Conflict(new { message = ex.Message });
+        }
+
+        await repository.UpdateAsync(
+            collection, cancellationToken);
+
+        return Results.Ok(collection);
+    }
+
+    private static async Task<IResult> RemoveItem(
+        int id,
+        int quoteId,
+        ICollectionRepository repository,
+        CancellationToken cancellationToken)
+    {
+        var collection = await repository.GetByIdAsync(
+            id, cancellationToken);
+
+        if (collection == null)
+        {
+            return Results.NotFound("Collection not found.");
+        }
+
+        try
+        {
+            collection.RemoveItem(quoteId);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.NotFound(ex.Message);
+        }
+
+        await repository.UpdateAsync(
+            collection, cancellationToken);
+
+        return Results.NoContent();
+    }
+}
+
+public record CreateCollectionRequest(
+    string Name, string OwnerId);
+
+public record AddCollectionItemRequest(int QuoteId);
