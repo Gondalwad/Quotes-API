@@ -1,0 +1,11 @@
+# .NET build artifacts
+**/bin/
+**/obj/
+
+# Node.js dependencies
+node_modules/
+
+# Environment files
+.env
+.env.*
+!.env.example

@@ -1,0 +1,29 @@
+
+using Microsoft.EntityFrameworkCore;
+using QuotesApi.Data;
+using QuotesApi.Extensions;
+using QuotesApi.Middleware;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Register services
+builder.Services.AddInfrastructure(builder.Configuration);
+
+var app = builder.Build();
+
+// Register exception middleware
+app.UseMiddleware<ExceptionMiddleware>();
+
+// Apply database migrations at startup
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var dbContext = scope.ServiceProvider
+        .GetRequiredService<QuotesDbContext>();
+
+    await dbContext.Database.MigrateAsync();
+}
+
+// Map API endpoints
+app.MapQuoteEndpoints();
+
+app.Run();
