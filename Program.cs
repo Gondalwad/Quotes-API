@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using QuotesApi.Data;
 using QuotesApi.Extensions;
 using QuotesApi.Middleware;
+using QuotesApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,6 +22,31 @@ await using (var scope = app.Services.CreateAsyncScope())
         .GetRequiredService<QuotesDbContext>();
 
     await dbContext.Database.MigrateAsync();
+
+    if (app.Environment.IsDevelopment())
+    {
+        var user = await dbContext.Users.FirstOrDefaultAsync(
+            u => u.Email == "test@example.com");
+
+        if (user == null)
+        {
+            user = new User
+            {
+                Email = "test@example.com",
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword("1234")
+            };
+
+            dbContext.Users.Add(user);
+        }
+        else
+        {
+            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword("1234");
+        }
+
+        await dbContext.SaveChangesAsync();
+
+        Console.WriteLine("Test user is ready.");
+    }
 }
 
 app.UseAuthentication();

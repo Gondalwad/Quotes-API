@@ -9,14 +9,18 @@ public static class QuoteEndpointExtensions
     public static WebApplication MapQuoteEndpoints(
         this WebApplication app)
     {
-        var group = app.MapGroup("/api/quotes");
+    var group = app.MapGroup("/api/quotes");
 
-        group.MapGet("/", GetAllQuotes);
-        group.MapGet("/{id:int}", GetQuoteById);
-        group.MapPost("/", CreateQuote);
-        group.MapDelete("/{id:int}", DeleteQuote);
+    group.MapGet("/", GetAllQuotes);
+    group.MapGet("/{id:int}", GetQuoteById);
 
-        return app;
+    group.MapPost("/", CreateQuote)
+        .RequireAuthorization();
+
+    group.MapDelete("/{id:int}", DeleteQuote)
+        .RequireAuthorization();
+
+    return app;
     }
 
     // GET /api/quotes?page=1&size=10
