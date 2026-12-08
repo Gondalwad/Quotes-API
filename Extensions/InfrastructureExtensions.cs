@@ -16,6 +16,7 @@ public static class InfrastructureExtensions
                 configuration.GetConnectionString("DefaultConnection")));
 
         services.AddScoped<IQuoteRepository, QuoteRepository>();
+        services.AddSingleton<IClock, SystemClock>(); // added singledton for IClock and SystemClock
 
         return services;
     }

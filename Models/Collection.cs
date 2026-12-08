@@ -47,7 +47,7 @@ public class Collection
     }
 
     // 
-    public void AddItem(int quoteId)
+    public void AddItem(int quoteId, IClock clock)
     {
         if (_items.Count >= 50)
         {
@@ -61,8 +61,9 @@ public class Collection
                 "Quote already exists in the collection.");
         }
 
+        // used that singleton IClock to get the current UTC time instead of DateTime.UtcNow
         var item = new CollectionItem(
-            quoteId, DateTime.UtcNow);
+            quoteId, clock.UtcNow.UtcDateTime);
 
         _items.Add(item);
     }

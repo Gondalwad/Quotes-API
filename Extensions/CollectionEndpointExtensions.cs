@@ -73,7 +73,7 @@ public static class CollectionEndpointExtensions
 
         try
         {
-            collection.AddItem(request.QuoteId);
+            collection.AddItem(request.QuoteId, new SystemClock());
         }
         catch (InvalidOperationException ex)
         {
