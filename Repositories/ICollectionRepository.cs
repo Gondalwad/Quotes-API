@@ -7,14 +7,14 @@ namespace QuotesApi.Repositories;
 public interface ICollectionRepository
 {
     Task<Collection?> GetByIdAsync(
-        int id, CancellationToken cancellationToken);
+        int id, CancellationToken cancellationToken); // cancellation token for async operations
 
     Task<Collection> AddAsync(
-        Collection collection, CancellationToken cancellationToken);
+        Collection collection, CancellationToken cancellationToken); // cancellation token for async operations
 
     Task UpdateAsync(
-        Collection collection, CancellationToken cancellationToken);
+        Collection collection, CancellationToken cancellationToken); // cancellation token for async operations
 
     Task<bool> DeleteAsync(
-        int id, CancellationToken cancellationToken);
+        int id, CancellationToken cancellationToken); // cancellation token for async operations
 }

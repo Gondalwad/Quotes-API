@@ -22,7 +22,8 @@ public static class CollectionEndpointExtensions
     private static async Task<IResult> CreateCollection(
         CreateCollectionRequest request,
         ICollectionRepository repository,
-        CancellationToken cancellationToken)
+        IClock clock,
+        CancellationToken cancellationToken) // This is where cancellation token is passed by HttpContext atthe moment the HTTP request is made
     {
         Collection collection;
 
@@ -53,7 +54,7 @@ public static class CollectionEndpointExtensions
         AddCollectionItemRequest request,
         ICollectionRepository repository,
         IQuoteRepository quoteRepository,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) // This is where cancellation token is passed by HttpContext at the moment the HTTP request is made
     {
         var collection = await repository.GetByIdAsync(
             id, cancellationToken);
@@ -90,7 +91,7 @@ public static class CollectionEndpointExtensions
         int id,
         int quoteId,
         ICollectionRepository repository,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) 
     {
         var collection = await repository.GetByIdAsync(
             id, cancellationToken);

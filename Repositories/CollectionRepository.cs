@@ -14,7 +14,7 @@ public class CollectionRepository : ICollectionRepository
     }
 
     public async Task<Collection?> GetByIdAsync(
-        int id, CancellationToken cancellationToken)
+        int id, CancellationToken cancellationToken) // cancellation token for async operations
     {
         return await _context.Collections
             .Include(c => c.Items)
@@ -24,7 +24,7 @@ public class CollectionRepository : ICollectionRepository
 
     public async Task<Collection> AddAsync(
         Collection collection,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) // cancellation token for async operations
     {
         await _context.Collections.AddAsync(
             collection, cancellationToken);
@@ -36,13 +36,13 @@ public class CollectionRepository : ICollectionRepository
 
     public async Task UpdateAsync(
         Collection collection,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) // cancellation token for async operations
     {
         await _context.SaveChangesAsync(cancellationToken);
     }
 
     public async Task<bool> DeleteAsync(
-        int id, CancellationToken cancellationToken)
+        int id, CancellationToken cancellationToken) // cancellation token for async operations
     {
         var collection = await GetByIdAsync(
             id, cancellationToken);

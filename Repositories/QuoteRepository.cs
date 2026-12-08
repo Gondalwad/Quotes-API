@@ -21,7 +21,7 @@ public class QuoteRepository : IQuoteRepository
     public async Task<List<Quote>> GetAllAsync(
         int page,
         int size,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) // cancellation token for async operations
     {
         return await _context.Quotes
             .AsNoTracking()
@@ -44,7 +44,7 @@ public class QuoteRepository : IQuoteRepository
 
     public async Task<Quote> AddAsync(
         Quote quote,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) // cancellation token for async operations
     {
         await _context.Quotes.AddAsync(quote, cancellationToken);
         await _context.SaveChangesAsync(cancellationToken);
@@ -58,7 +58,7 @@ public class QuoteRepository : IQuoteRepository
 
     public async Task<bool> DeleteAsync(
         int id,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) // cancellation token for async operations
     {
         var quote = await _context.Quotes
             .FirstOrDefaultAsync(
