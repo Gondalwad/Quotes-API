@@ -12,6 +12,7 @@ public class QuotesDbContext : DbContext
     {
     }
 
+    public DbSet<User> Users => Set<User>();
     public DbSet<Quote> Quotes => Set<Quote>();
 
      public DbSet<Collection> Collections => Set<Collection>();
@@ -44,6 +45,10 @@ public class QuotesDbContext : DbContext
             entity.Navigation(c => c.Items)
                 .HasField("_items")
                 .UsePropertyAccessMode(PropertyAccessMode.Field);
+
+            modelBuilder.Entity<User>()
+            .HasIndex(u => u.Email)
+            .IsUnique();
         });
     }
 }

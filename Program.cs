@@ -23,7 +23,10 @@ await using (var scope = app.Services.CreateAsyncScope())
     await dbContext.Database.MigrateAsync();
 }
 
+app.UseAuthentication();
+app.UseAuthorization();
 // Map API endpoints
+app.MapAuthEndpoints();
 app.MapQuoteEndpoints();
 
 app.MapCollectionEndpoints();
