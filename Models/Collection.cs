@@ -10,7 +10,7 @@ public class Collection
     {
         get => _name;
         set
-        {
+        {   
             if (string.IsNullOrWhiteSpace(value) || value.Length < 3 || value.Length > 80)
             {
                 throw new ArgumentException("Name must be between 3 and 80 characters.");
