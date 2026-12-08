@@ -1,9 +1,7 @@
 using QuotesApi.Data;
+using QuotesApi.Models;
+using QuotesApi.Services;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Security.Cryptography;
 
 namespace QuotesApi.Extensions;
 
@@ -14,7 +12,11 @@ public static class AuthEndpointExtensions
     {
         var group = app.MapGroup("/api/auth");
 
-        group.MapPost("/login", Login);
+        group.MapPost("/login", Login).AllowAnonymous();
+
+        group.MapPost("/refresh", Refresh).AllowAnonymous();
+
+        group.MapPost("/logout", Logout).AllowAnonymous();
 
         return app;
     }
@@ -22,22 +24,17 @@ public static class AuthEndpointExtensions
     private static async Task<IResult> Login(
         LoginRequest request,
         QuotesDbContext context,
+        TokenService tokenService,
         IConfiguration configuration,
-        IClock clock,
         CancellationToken cancellationToken)
     {
-        // Validate the login request
-        if (string.IsNullOrWhiteSpace(request.Email))
+        if (string.IsNullOrWhiteSpace(request.Email) ||
+            string.IsNullOrWhiteSpace(request.Password))
         {
-            return Results.BadRequest("Email is required.");
+            return Results.BadRequest(
+                "Email and password are required.");
         }
 
-        if (string.IsNullOrWhiteSpace(request.Password))
-        {
-            return Results.BadRequest("Password is required.");
-        }
-
-        // Find the user in the database
         var user = await context.Users.FirstOrDefaultAsync(
             u => u.Email == request.Email,
             cancellationToken);
@@ -47,7 +44,6 @@ public static class AuthEndpointExtensions
             return Results.Unauthorized();
         }
 
-        // Compare the entered password with the stored hash
         bool isPasswordValid = BCrypt.Net.BCrypt.Verify(
             request.Password, user.PasswordHash);
 
@@ -56,65 +52,206 @@ public static class AuthEndpointExtensions
             return Results.Unauthorized();
         }
 
-        // Get the secret key from configuration
-        string secretKey = configuration["Jwt:Key"]!;
+        string accessToken =
+            tokenService.GenerateAccessToken(user);
 
-        byte[] keyBytes = Convert.FromBase64String(secretKey);
+        string rawRefreshToken =
+            tokenService.GenerateRefreshToken();
 
-        var securityKey = new SymmetricSecurityKey(keyBytes);
+        var refreshToken = tokenService.CreateRefreshToken(
+            user.Id,
+            rawRefreshToken,
+            Guid.NewGuid());
 
-        // Specify the algorithm used to sign the JWT
-        var credentials = new SigningCredentials(
-            securityKey, SecurityAlgorithms.HmacSha256);
+        context.RefreshTokens.Add(refreshToken);
 
-        // Store user information inside the JWT
-        Claim[] claims = new Claim[]
-        {
-            new Claim(JwtRegisteredClaimNames.Sub,
-                user.Id.ToString()),
+        await context.SaveChangesAsync(cancellationToken);
 
-            new Claim(JwtRegisteredClaimNames.Email,
-                user.Email)
-        };
-
-        // Get JWT configuration
-        string issuer = configuration["Jwt:Issuer"]!;
-        string audience = configuration["Jwt:Audience"]!;
-
-        int expiryMinutes =
-            configuration.GetValue<int>("Jwt:ExpiryMinutes");
-
-        DateTime expiryTime =
-            clock.UtcNow.UtcDateTime.AddMinutes(expiryMinutes);
-
-        // Create the JWT
-        var token = new JwtSecurityToken(
-            issuer: issuer,
-            audience: audience,
-            claims: claims,
-            expires: expiryTime,
-            signingCredentials: credentials);
-
-        // Convert the JWT object into a token string
-        var tokenHandler = new JwtSecurityTokenHandler();
-
-        string accessToken = tokenHandler.WriteToken(token);
-
-        // Generate a random refresh token
-        byte[] refreshTokenBytes =
-            RandomNumberGenerator.GetBytes(32);
-
-        string refreshToken =
-            Convert.ToBase64String(refreshTokenBytes);
-
-        // Return the authentication response
         return Results.Ok(new
         {
             access_token = accessToken,
-            refresh_token = refreshToken,
-            expires_in = expiryMinutes * 60
+            refresh_token = rawRefreshToken,
+            expires_in = configuration
+                .GetValue<int>("Jwt:ExpiryMinutes") * 60
         });
+    }
+
+    private static async Task<IResult> Refresh(
+        RefreshRequest request,
+        QuotesDbContext context,
+        TokenService tokenService,
+        IConfiguration configuration,
+        IClock clock,
+        ILogger<TokenService> logger,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.RefreshToken))
+        {
+            return Results.BadRequest(
+                "Refresh token is required.");
+        }
+
+        string hashedToken =
+            tokenService.HashToken(request.RefreshToken);
+
+        DateTime now = clock.UtcNow.UtcDateTime;
+
+        // Keep rotation and reuse detection atomic.
+        await using var transaction =
+            await context.Database.BeginTransactionAsync(
+                cancellationToken);
+
+        var oldToken =
+            await context.RefreshTokens.FirstOrDefaultAsync(
+                t => t.Token == hashedToken,
+                cancellationToken);
+
+        if (oldToken == null)
+        {
+            return Results.Unauthorized();
+        }
+
+        // Detect reuse of an already replaced token.
+        if (oldToken.ReplacedByToken != null)
+        {
+            return await RevokeFamilyForReuse(
+                context, transaction, logger, oldToken, now,
+                cancellationToken);
+        }
+
+        // Check whether the token is revoked.
+        if (oldToken.RevokedAt != null)
+        {
+            return Results.Unauthorized();
+        }
+
+        // Check whether the token is expired.
+        if (oldToken.ExpiresAt <= now)
+        {
+            return Results.Unauthorized();
+        }
+
+        var user = await context.Users.FirstOrDefaultAsync(
+            u => u.Id == oldToken.UserId,
+            cancellationToken);
+
+        if (user == null)
+        {
+            return Results.Unauthorized();
+        }
+
+        // Generate a new refresh token.
+        string rawRefreshToken =
+            tokenService.GenerateRefreshToken();
+
+        var newToken = tokenService.CreateRefreshToken(
+            user.Id,
+            rawRefreshToken,
+            oldToken.FamilyId);
+
+        // Revoke the old token only if it is still active.
+        int updated = await context.RefreshTokens
+            .Where(t =>
+                t.Id == oldToken.Id &&
+                t.RevokedAt == null &&
+                t.ReplacedByToken == null &&
+                t.ExpiresAt > now)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(
+                        t => t.RevokedAt, (DateTime?)now)
+                    .SetProperty(
+                        t => t.ReplacedByToken, newToken.Token),
+                cancellationToken);
+
+        if (updated == 0)
+        {
+            // Another request rotated this token between our read and
+            // our update: it has now been presented twice -> reuse.
+            return await RevokeFamilyForReuse(
+                context, transaction, logger, oldToken, now,
+                cancellationToken);
+        }
+
+        context.RefreshTokens.Add(newToken);
+
+        await context.SaveChangesAsync(cancellationToken);
+
+        string accessToken =
+            tokenService.GenerateAccessToken(user);
+
+        await transaction.CommitAsync(cancellationToken);
+
+        return Results.Ok(new
+        {
+            access_token = accessToken,
+            refresh_token = rawRefreshToken,
+            expires_in = configuration
+                .GetValue<int>("Jwt:ExpiryMinutes") * 60
+        });
+    }
+
+    private static async Task<IResult> RevokeFamilyForReuse(
+        QuotesDbContext context,
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction,
+        ILogger logger,
+        RefreshToken reusedToken,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        int revoked = await context.RefreshTokens
+            .Where(t =>
+                t.FamilyId == reusedToken.FamilyId &&
+                t.RevokedAt == null)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    t => t.RevokedAt, (DateTime?)now),
+                cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+
+        logger.LogWarning(
+            "SECURITY EVENT: Refresh token reuse detected " +
+            "for UserId {UserId}, FamilyId {FamilyId}. " +
+            "Revoked {RevokedCount} active token(s) in the family.",
+            reusedToken.UserId,
+            reusedToken.FamilyId,
+            revoked);
+
+        return Results.Unauthorized();
+    }
+
+    private static async Task<IResult> Logout(
+        RefreshRequest request,
+        QuotesDbContext context,
+        TokenService tokenService,
+        IClock clock,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.RefreshToken))
+        {
+            return Results.BadRequest(
+                "Refresh token is required.");
+        }
+
+        string hashedToken =
+            tokenService.HashToken(request.RefreshToken);
+
+        DateTime now = clock.UtcNow.UtcDateTime;
+
+        await context.RefreshTokens
+            .Where(t =>
+                t.Token == hashedToken &&
+                t.RevokedAt == null)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(
+                    t => t.RevokedAt, (DateTime?)now),
+                cancellationToken);
+
+        return Results.NoContent();
     }
 }
 
 public record LoginRequest(string Email, string Password);
+
+public record RefreshRequest(string RefreshToken);

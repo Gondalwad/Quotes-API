@@ -16,7 +16,7 @@ public class QuotesDbContext : DbContext
     public DbSet<Quote> Quotes => Set<Quote>();
 
      public DbSet<Collection> Collections => Set<Collection>();
-
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -50,5 +50,17 @@ public class QuotesDbContext : DbContext
             .HasIndex(u => u.Email)
             .IsUnique();
         });
+
+        modelBuilder.Entity<RefreshToken>()
+            .HasIndex(t => t.Token)
+            .IsUnique();
+
+        modelBuilder.Entity<RefreshToken>()
+            .HasIndex(t => t.FamilyId);
+
+        modelBuilder.Entity<RefreshToken>()
+            .HasOne<User>()
+            .WithMany()
+            .HasForeignKey(t => t.UserId);
     }
 }
