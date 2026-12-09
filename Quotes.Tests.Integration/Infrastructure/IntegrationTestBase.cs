@@ -13,12 +13,22 @@ namespace Quotes.Tests.Integration.Infrastructure;
 /// <summary>
 /// xUnit creates a new test-class instance per test, and InitializeAsync
 /// runs per instance. So every single test gets:
-///   - its own factory (its own in-memory DB, freshly migrated)
+///   - its own factory, pointed at its own new SQL Server database
+///     (created + migrated on startup, dropped afterwards)
 ///   - its own HttpClient
 ///   - its own FakeClock
+/// The SQL Server container itself is shared via SqlServerContainerFixture.
+/// Derived classes must be marked [Collection(SqlServerCollection.Name)].
 /// </summary>
 public abstract class IntegrationTestBase : IAsyncLifetime
 {
+    private readonly SqlServerContainerFixture _sqlServer;
+
+    protected IntegrationTestBase(SqlServerContainerFixture sqlServer)
+    {
+        _sqlServer = sqlServer;
+    }
+
     protected QuotesApiFactory Factory { get; private set; } = null!;
 
     protected HttpClient Client { get; private set; } = null!;
@@ -27,7 +37,10 @@ public abstract class IntegrationTestBase : IAsyncLifetime
 
     public Task InitializeAsync()
     {
-        Factory = new QuotesApiFactory();
+        Factory = new QuotesApiFactory(
+            _sqlServer.CreateDatabaseConnectionString());
+
+        // CreateClient boots the host -> Program.cs runs MigrateAsync.
         Client = Factory.CreateClient();
         return Task.CompletedTask;
     }
@@ -35,6 +48,7 @@ public abstract class IntegrationTestBase : IAsyncLifetime
     public async Task DisposeAsync()
     {
         Client.Dispose();
+        await Factory.DropDatabaseAsync();
         await Factory.DisposeAsync();
     }
 

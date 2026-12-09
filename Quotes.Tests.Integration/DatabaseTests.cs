@@ -6,8 +6,11 @@ using Quotes.Tests.Integration.Infrastructure;
 
 namespace Quotes.Tests.Integration;
 
+[Collection(SqlServerCollection.Name)]
 public class DatabaseTests : IntegrationTestBase
 {
+    public DatabaseTests(SqlServerContainerFixture sqlServer) : base(sqlServer) { }
+
     [Fact]
     public async Task Startup_AppliesAllEfMigrations()
     {
@@ -22,12 +25,17 @@ public class DatabaseTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task Startup_UsesInMemorySqlite_NotTheRealDatabaseFile()
+    public async Task Startup_UsesSqlServerContainer_NotTheRealDatabaseFile()
     {
-        var connectionString = await WithDbAsync(db =>
-            Task.FromResult(db.Database.GetConnectionString()));
+        var (isSqlServer, version) = await WithDbAsync(async db =>
+        {
+            var conn = db.Database.GetDbConnection();
+            await conn.OpenAsync();
+            return (db.Database.IsSqlServer(), conn.ServerVersion);
+        });
 
-        Assert.Contains(":memory:", connectionString);
+        Assert.True(isSqlServer);
+        Assert.StartsWith("16.", version); // 16.x == SQL Server 2022
     }
 
     [Fact]

@@ -2,7 +2,6 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
@@ -15,18 +14,24 @@ namespace Quotes.Tests.Integration.Infrastructure;
 
 /// <summary>
 /// Boots the real QuotesApi in-memory. Only two things are swapped:
-///   1. QuotesDbContext -> a private in-memory SQLite database
+///   1. QuotesDbContext -> a real SQL Server 2022 database
+///                         (Testcontainers; one fresh database per factory)
 ///   2. IClock          -> FakeClock
-/// Everything else (auth, policies, middleware, endpoints, migrations)
-/// is the production pipeline.
-///
-/// One factory == one database. Tests create a new factory per test,
-/// so no state is ever shared.
+/// Everything else (auth, policies, middleware, endpoints) is the
+/// production pipeline. Program.cs runs MigrateAsync on startup, which
+/// creates the database and applies the SQL Server migrations.
 /// </summary>
 public sealed class QuotesApiFactory : WebApplicationFactory<Program>
 {
     public const string Issuer = "QuotesApi";
     public const string Audience = "QuotesApi";
+
+    private readonly string _connectionString;
+
+    public QuotesApiFactory(string connectionString)
+    {
+        _connectionString = connectionString;
+    }
 
     // Random signing key per factory: tokens from one test can never
     // be valid in another.
@@ -35,29 +40,18 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
 
     public FakeClock Clock { get; } = new();
 
-    // An in-memory SQLite database lives only as long as its connection
-    // is open, so the factory owns and holds the connection.
-    private readonly SqliteConnection _connection =
-        new("DataSource=:memory:");
-
-    public QuotesApiFactory()
-    {
-        _connection.Open();
-    }
-
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
 
         builder.ConfigureTestServices(services =>
         {
-            // Replace the file-based SQLite registration with the
-            // in-memory connection. Program.cs still runs MigrateAsync,
-            // so the schema is built from the real EF migrations.
+            // Replace the app's SQLite registration with SQL Server,
+            // using the connection string from the Testcontainers container.
             services.RemoveAll<DbContextOptions<QuotesDbContext>>();
             services.RemoveAll<IDbContextOptionsConfiguration<QuotesDbContext>>();
             services.AddDbContext<QuotesDbContext>(options =>
-                options.UseSqlite(_connection));
+                SqlServerOptions.Apply(options, _connectionString));
 
             services.RemoveAll<IClock>();
             services.AddSingleton<IClock>(Clock);
@@ -72,7 +66,7 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:DefaultConnection"] = "DataSource=:memory:",
+                ["ConnectionStrings:DefaultConnection"] = _connectionString,
                 ["Jwt:Key"] = JwtKey,
                 ["Jwt:Issuer"] = Issuer,
                 ["Jwt:Audience"] = Audience,
@@ -86,19 +80,11 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
         return base.CreateHost(builder);
     }
 
-    protected override void Dispose(bool disposing)
+    /// <summary>Drops this test's database so the container stays small.</summary>
+    public async Task DropDatabaseAsync()
     {
-        base.Dispose(disposing);
-
-        if (disposing)
-        {
-            _connection.Dispose();
-        }
-    }
-
-    public override async ValueTask DisposeAsync()
-    {
-        await base.DisposeAsync();
-        await _connection.DisposeAsync();
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<QuotesDbContext>();
+        await db.Database.EnsureDeletedAsync();
     }
 }

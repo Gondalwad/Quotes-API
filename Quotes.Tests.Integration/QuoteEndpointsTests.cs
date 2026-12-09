@@ -6,8 +6,11 @@ using Quotes.Tests.Integration.Infrastructure;
 
 namespace Quotes.Tests.Integration;
 
+[Collection(SqlServerCollection.Name)]
 public class QuoteEndpointsTests : IntegrationTestBase
 {
+    public QuoteEndpointsTests(SqlServerContainerFixture sqlServer) : base(sqlServer) { }
+
     private static readonly object ValidQuote =
         new { author = "Steve Jobs", text = "Stay hungry, stay foolish." };
 

@@ -6,7 +6,7 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest   # has Docker, which Testcontainers needs
 
     steps:
       - uses: actions/checkout@v4
@@ -20,3 +20,10 @@ jobs:
       
       - name: Run Unit Tests
         run: dotnet test Quotes.Tests.Unit/Quotes.Tests.Unit.csproj --configuration Release
+
+      # Optional: pull the image in its own step so its time shows separately in the log
+      - name: Pull SQL Server 2022 image
+        run: docker pull mcr.microsoft.com/mssql/server:2022-latest
+
+      - name: Run Integration Tests (SQL Server via Testcontainers)
+        run: dotnet test Quotes.Tests.Integration/Quotes.Tests.Integration.csproj --configuration Release

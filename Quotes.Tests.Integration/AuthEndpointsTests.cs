@@ -5,8 +5,11 @@ using Quotes.Tests.Integration.Infrastructure;
 
 namespace Quotes.Tests.Integration;
 
+[Collection(SqlServerCollection.Name)]
 public class AuthEndpointsTests : IntegrationTestBase
 {
+    public AuthEndpointsTests(SqlServerContainerFixture sqlServer) : base(sqlServer) { }
+
     private const string Email = "user@example.com";
     private const string Password = "P@ssw0rd!";
 

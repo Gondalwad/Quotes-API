@@ -129,7 +129,6 @@ namespace QuotesApi.Migrations
                                 .HasColumnType("INTEGER");
 
                             b1.Property<int>("QuoteId")
-                                .ValueGeneratedOnAdd()
                                 .HasColumnType("INTEGER");
 
                             b1.Property<DateTime>("AddedAt")

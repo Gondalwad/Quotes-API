@@ -5,8 +5,11 @@ using Quotes.Tests.Integration.Infrastructure;
 
 namespace Quotes.Tests.Integration;
 
+[Collection(SqlServerCollection.Name)]
 public class CollectionEndpointsTests : IntegrationTestBase
 {
+    public CollectionEndpointsTests(SqlServerContainerFixture sqlServer) : base(sqlServer) { }
+
     private const string WriteScope = "collections.write";
 
     private async Task<int> CreateCollectionAsync(string name = "My Favourites")
