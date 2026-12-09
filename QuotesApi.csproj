@@ -17,4 +17,11 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.*" />
   </ItemGroup>
 
+    <ItemGroup>
+      <Compile Remove="QuotesApi.Tests/**" />
+      <Content Remove="QuotesApi.Tests/**" />
+      <EmbeddedResource Remove="QuotesApi.Tests/**" />
+      <None Remove="QuotesApi.Tests/**" />
+    </ItemGroup>
+
 </Project>

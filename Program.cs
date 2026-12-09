@@ -22,31 +22,6 @@ await using (var scope = app.Services.CreateAsyncScope())
         .GetRequiredService<QuotesDbContext>();
 
     await dbContext.Database.MigrateAsync();
-
-    if (app.Environment.IsDevelopment())
-    {
-        var user = await dbContext.Users.FirstOrDefaultAsync(
-            u => u.Email == "test@example.com");
-
-        if (user == null)
-        {
-            user = new User
-            {
-                Email = "test@example.com",
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword("1234")
-            };
-
-            dbContext.Users.Add(user);
-        }
-        else
-        {
-            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword("1234");
-        }
-
-        await dbContext.SaveChangesAsync();
-
-        Console.WriteLine("Test user is ready.");
-    }
 }
 
 app.UseAuthentication();
@@ -58,3 +33,6 @@ app.MapQuoteEndpoints();
 app.MapCollectionEndpoints();
 
 app.Run();
+
+// Partial class for integration testing purposes
+public partial class Program { }

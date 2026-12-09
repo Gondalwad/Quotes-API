@@ -42,7 +42,8 @@ public class TokenService
             new Claim(JwtRegisteredClaimNames.Jti,
                 Guid.NewGuid().ToString()),
             
-            new Claim("scope", "quotes.write"),
+            new Claim("scope", "quotes.write collections.write"),
+            
         };
 
         int expiryMinutes =

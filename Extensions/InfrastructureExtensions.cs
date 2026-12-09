@@ -109,6 +109,18 @@ public static class InfrastructureExtensions
                 policy.AddRequirements(new QuoteOwnerRequirement());
             });
             
+            options.AddPolicy("can-edit-collections", policy =>
+            {
+                policy.RequireAuthenticatedUser();
+                policy.RequireAssertion(context =>
+                    context.User.Claims
+                        .Where(claim => claim.Type == "scope" ||
+                                        claim.Type == "scp")
+                        .Any(claim => claim.Value
+                            .Split(' ')
+                            .Contains("collections.write")));
+            });
+            
             options.DefaultPolicy =
                 new Microsoft.AspNetCore.Authorization
                     .AuthorizationPolicyBuilder("DynamicJwt")

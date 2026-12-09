@@ -8,8 +8,8 @@ public static class CollectionEndpointExtensions
     public static WebApplication MapCollectionEndpoints(
         this WebApplication app)
     {
-        var group = app.MapGroup("/api/collections");
-
+        var group = app.MapGroup("/api/collections").RequireAuthorization("can-edit-collections");
+        
         group.MapPost("/", CreateCollection);
 
         group.MapPost("/{id:int}/items", AddItem);
