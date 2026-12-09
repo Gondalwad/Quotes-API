@@ -1,0 +1,135 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
+using QuotesApi.Data;
+using QuotesApi.Models;
+
+namespace Quotes.Tests.Integration.Infrastructure;
+
+/// <summary>
+/// xUnit creates a new test-class instance per test, and InitializeAsync
+/// runs per instance. So every single test gets:
+///   - its own factory (its own in-memory DB, freshly migrated)
+///   - its own HttpClient
+///   - its own FakeClock
+/// </summary>
+public abstract class IntegrationTestBase : IAsyncLifetime
+{
+    protected QuotesApiFactory Factory { get; private set; } = null!;
+
+    protected HttpClient Client { get; private set; } = null!;
+
+    protected FakeClock Clock => Factory.Clock;
+
+    public Task InitializeAsync()
+    {
+        Factory = new QuotesApiFactory();
+        Client = Factory.CreateClient();
+        return Task.CompletedTask;
+    }
+
+    public async Task DisposeAsync()
+    {
+        Client.Dispose();
+        await Factory.DisposeAsync();
+    }
+
+    // ---------- tokens ----------
+
+    protected string CreateToken(
+        string scope,
+        string subject = "1",
+        bool expired = false,
+        string? signingKey = null)
+    {
+        var key = new SymmetricSecurityKey(
+            Convert.FromBase64String(signingKey ?? Factory.JwtKey));
+
+        var claims = new[]
+        {
+            new Claim("sub", subject),
+            new Claim("scope", scope),
+            new Claim("jti", Guid.NewGuid().ToString())
+        };
+
+        var now = DateTime.UtcNow;
+
+        var token = new JwtSecurityToken(
+            issuer: QuotesApiFactory.Issuer,
+            audience: QuotesApiFactory.Audience,
+            claims: claims,
+            notBefore: expired ? now.AddMinutes(-30) : now.AddMinutes(-1),
+            expires: expired ? now.AddMinutes(-5) : now.AddMinutes(15),
+            signingCredentials: new SigningCredentials(
+                key, SecurityAlgorithms.HmacSha256));
+
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    protected HttpClient CreateAuthorizedClient(
+        string scope, string subject = "1")
+    {
+        var client = Factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue(
+                "Bearer", CreateToken(scope, subject));
+        return client;
+    }
+
+    protected void Authorize(string accessToken) =>
+        Client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", accessToken);
+
+    // ---------- data helpers ----------
+
+    protected async Task<int> SeedUserAsync(
+        string email = "user@example.com",
+        string password = "P@ssw0rd!")
+    {
+        using var scope = Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<QuotesDbContext>();
+
+        var user = new User
+        {
+            Email = email,
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(password)
+        };
+
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+        return user.Id;
+    }
+
+    protected async Task<T> WithDbAsync<T>(
+        Func<QuotesDbContext, Task<T>> action)
+    {
+        using var scope = Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<QuotesDbContext>();
+        return await action(db);
+    }
+
+    /// <summary>Creates a quote through the API, owned by <paramref name="subject"/>.</summary>
+    protected async Task<int> CreateQuoteViaApiAsync(
+        string author = "Steve Jobs",
+        string text = "Stay hungry, stay foolish.",
+        string subject = "1")
+    {
+        using var client = CreateAuthorizedClient("quotes.write", subject);
+
+        var response = await client.PostAsJsonAsync(
+            "/api/quotes", new { author, text });
+
+        response.EnsureSuccessStatusCode();
+
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return body.GetProperty("id").GetInt32();
+    }
+
+    protected static async Task<JsonElement> ReadJsonAsync(
+        HttpResponseMessage response) =>
+        await response.Content.ReadFromJsonAsync<JsonElement>();
+}

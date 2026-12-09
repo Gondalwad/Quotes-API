@@ -31,4 +31,11 @@
       <None Remove="Quotes.Tests.Unit/**" />
     </ItemGroup>
 
+    <ItemGroup>
+      <Compile Remove="Quotes.Tests.Integration/**" />
+      <Content Remove="Quotes.Tests.Integration/**" />
+      <EmbeddedResource Remove="Quotes.Tests.Integration/**" />
+      <None Remove="Quotes.Tests.Integration/**" />
+    </ItemGroup>
+
 </Project>
