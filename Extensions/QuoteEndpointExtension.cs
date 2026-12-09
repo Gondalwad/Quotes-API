@@ -3,6 +3,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using QuotesApi.Models;
 using QuotesApi.Repositories;
+using QuotesApi.Validators;
 
 namespace QuotesApi.Extensions;
 
@@ -32,19 +33,9 @@ public static class QuoteEndpointExtensions
         int page = 1,
         int size = 10)
     {
-        var errors = new Dictionary<string, string[]>();
+        var errors = PaginationValidator.Validate(page, size);
 
-        if (page < 1)
-            errors["page"] = ["Page must be at least 1."];
-
-        if (size < 1 || size > 100)
-            errors["size"] = ["Size must be between 1 and 100."];
-
-        if (page >= 1 && size >= 1 &&
-            (long)(page - 1) * size > int.MaxValue)
-        {
-            errors["page"] = ["Page offset is too large."];
-        }
+        // The above validations are now handled by PaginationValidator
 
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
@@ -76,15 +67,11 @@ public static class QuoteEndpointExtensions
         ClaimsPrincipal user,
         CancellationToken cancellationToken)
     {
-        var errors = new Dictionary<string, string[]>();
+        var errors = QuoteValidator.Validate(request.Author, request.Text);
         var ownerId = user.FindFirst("sub")?.Value;
         var ownerIssuer = user.FindFirst("iss")?.Value;
 
-        if (string.IsNullOrWhiteSpace(request.Author))
-            errors["author"] = ["Author is required."];
-
-        if (string.IsNullOrWhiteSpace(request.Text))
-            errors["text"] = ["Quote text is required."];
+        // The above validations are now handled by QuoteValidator
 
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
@@ -94,13 +81,12 @@ public static class QuoteEndpointExtensions
         {
             return Results.Forbid();
         }
-        var quote = new Quote
-        {
-            Author = request.Author!.Trim(),
-            Text = request.Text!.Trim(),
-            OwnerId = ownerId,
-            OwnerIssuer = ownerIssuer
-        };
+        var quote = Quote.Create(
+            request.Author,
+            request.Text,
+            ownerId,
+            ownerIssuer
+        );
 
         var createdQuote = await repository.AddAsync(
             quote, cancellationToken);

@@ -24,4 +24,11 @@
       <None Remove="QuotesApi.Tests/**" />
     </ItemGroup>
 
+    <ItemGroup>
+      <Compile Remove="Quotes.Tests.Unit/**" />
+      <Content Remove="Quotes.Tests.Unit/**" />
+      <EmbeddedResource Remove="Quotes.Tests.Unit/**" />
+      <None Remove="Quotes.Tests.Unit/**" />
+    </ItemGroup>
+
 </Project>

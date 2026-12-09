@@ -17,3 +17,6 @@ jobs:
 
       - name: Run tests
         run: dotnet test QuotesApi.Tests/QuotesApi.Tests.csproj --configuration Release
+      
+      - name: Run Unit Tests
+        run: dotnet test QuotesApi.Tests.Unit/QuotesApi.Tests.Unit.csproj --configuration Release

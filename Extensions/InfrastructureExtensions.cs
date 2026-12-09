@@ -24,7 +24,7 @@ public static class InfrastructureExtensions
         services.AddScoped<ICollectionRepository, CollectionRepository>();
         services.AddSingleton<IClock, SystemClock>(); // added singledton for IClock and SystemClock
         services.AddScoped<TokenService>();
-        
+        services.AddScoped<RefreshTokenValidator>();
         var key = Convert.FromBase64String(
     configuration["Jwt:Key"]!);
 
@@ -120,7 +120,7 @@ public static class InfrastructureExtensions
                             .Split(' ')
                             .Contains("collections.write")));
             });
-            
+
             options.DefaultPolicy =
                 new Microsoft.AspNetCore.Authorization
                     .AuthorizationPolicyBuilder("DynamicJwt")

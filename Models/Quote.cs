@@ -10,6 +10,37 @@ public class Quote
     public string Text { get; set; } = string.Empty;
 
     public string? OwnerId { get; set; }
-    
+
     public string? OwnerIssuer { get; set; }
+
+    public static Quote Create(
+    string? author,
+    string? text,
+    string? ownerId,
+    string? ownerIssuer)
+    {
+        if (string.IsNullOrWhiteSpace(author))
+            throw new ArgumentException(
+                "Author is required.", nameof(author));
+
+        if (string.IsNullOrWhiteSpace(text))
+            throw new ArgumentException(
+                "Quote text is required.", nameof(text));
+
+        if (string.IsNullOrWhiteSpace(ownerId))
+            throw new ArgumentException(
+                "Owner ID is required.", nameof(ownerId));
+
+        if (string.IsNullOrWhiteSpace(ownerIssuer))
+            throw new ArgumentException(
+                "Owner issuer is required.", nameof(ownerIssuer));
+
+        return new Quote
+        {
+            Author = author.Trim(),
+            Text = text.Trim(),
+            OwnerId = ownerId,
+            OwnerIssuer = ownerIssuer
+        };
+    }
 }
