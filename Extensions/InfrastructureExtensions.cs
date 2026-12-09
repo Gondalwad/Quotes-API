@@ -5,6 +5,7 @@ using QuotesApi.Repositories;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using QuotesApi.Services;
+using System.IdentityModel.Tokens.Jwt;
 namespace QuotesApi.Extensions;
 
 public static class InfrastructureExtensions
@@ -25,9 +26,14 @@ public static class InfrastructureExtensions
         var key = Convert.FromBase64String(
     configuration["Jwt:Key"]!);
 
+    var tenantId = configuration["Entra:TenantId"];
+    var clientId = configuration["Entra:ClientId"];
+
+    var entraIssuer = $"https://login.microsoftonline.com/{tenantId}/v2.0";
+    
     services.AddAuthentication(
-        JwtBearerDefaults.AuthenticationScheme)
-        .AddJwtBearer(options =>
+        "DynamicJwt")
+        .AddJwtBearer("InternalJwt", options =>
         {
             options.TokenValidationParameters =
                 new TokenValidationParameters
@@ -49,9 +55,68 @@ public static class InfrastructureExtensions
 
                     ClockSkew = TimeSpan.Zero
                 };
+        }).AddJwtBearer("EntraJwt", options =>
+        {
+            options.Authority = entraIssuer;
+            options.Audience = clientId;
+            options.MapInboundClaims = false;
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+                ValidIssuer = entraIssuer,
+                ValidAudience = clientId,
+                ClockSkew = TimeSpan.Zero
+            };
+        }).AddPolicyScheme("DynamicJwt", "JWT Selector", options =>
+        {
+            options.ForwardDefaultSelector = context =>
+            {
+                var authorization =
+                    context.Request.Headers.Authorization.ToString();
+
+                if (authorization.StartsWith(
+                    "Bearer ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var token = authorization.Substring(7).Trim();
+                    var handler = new JwtSecurityTokenHandler();
+
+                    if (handler.CanReadToken(token))
+                    {
+                        var jwt = handler.ReadJwtToken(token);
+
+                        if (jwt.Issuer == entraIssuer)
+                            return "EntraJwt";
+                    }
+                }
+
+                return "InternalJwt";
+            };
         });
 
-        services.AddAuthorization();
+        services.AddAuthorization(options =>
+        {
+            options.DefaultPolicy =
+                new Microsoft.AspNetCore.Authorization
+                    .AuthorizationPolicyBuilder("DynamicJwt")
+                    .RequireAuthenticatedUser()
+                    .RequireAssertion(context =>
+                    {
+                        if (context.User.FindFirst("iss")?.Value == entraIssuer)
+                        {
+                            return context.User.FindAll("scp")
+                                .Any(claim => claim.Value
+                                    .Split(' ')
+                                    .Contains("access_as_user"));
+                        }
+
+                        return true;
+                    })
+                    .Build();
+        });
+        
         return services;
     }
     
