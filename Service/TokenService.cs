@@ -40,7 +40,9 @@ public class TokenService
                 user.Email),
 
             new Claim(JwtRegisteredClaimNames.Jti,
-                Guid.NewGuid().ToString())
+                Guid.NewGuid().ToString()),
+            
+            new Claim("scope", "quotes.write"),
         };
 
         int expiryMinutes =

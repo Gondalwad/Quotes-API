@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using QuotesApi.Services;
 using System.IdentityModel.Tokens.Jwt;
+using Microsoft.AspNetCore.Authorization;
+using QuotesApi.Authorization;
 namespace QuotesApi.Extensions;
 
 public static class InfrastructureExtensions
@@ -35,6 +37,7 @@ public static class InfrastructureExtensions
         "DynamicJwt")
         .AddJwtBearer("InternalJwt", options =>
         {
+            options.MapInboundClaims = false; 
             options.TokenValidationParameters =
                 new TokenValidationParameters
                 {
@@ -96,8 +99,16 @@ public static class InfrastructureExtensions
             };
         });
 
+        services.AddScoped<IAuthorizationHandler, QuoteOwnerHandler>();
+        
         services.AddAuthorization(options =>
         {
+            options.AddPolicy("can-delete-quote", policy =>
+            {
+                policy.RequireAuthenticatedUser();
+                policy.AddRequirements(new QuoteOwnerRequirement());
+            });
+            
             options.DefaultPolicy =
                 new Microsoft.AspNetCore.Authorization
                     .AuthorizationPolicyBuilder("DynamicJwt")
@@ -115,6 +126,19 @@ public static class InfrastructureExtensions
                         return true;
                     })
                     .Build();
+                    // Add custom policies below
+                    options.AddPolicy("can-edit-quotes", policy =>
+                    {
+                        policy.RequireAuthenticatedUser();
+
+                        policy.RequireAssertion(context =>
+                            context.User.Claims
+                                .Where(claim => claim.Type == "scope" ||
+                                                claim.Type == "scp")
+                                .Any(claim => claim.Value
+                                    .Split(' ')
+                                    .Contains("quotes.write")));
+                    });
         });
         
         return services;
