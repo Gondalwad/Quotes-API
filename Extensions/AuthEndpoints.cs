@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Options;
+using QuotesApi.Options;
 using QuotesApi.Data;
 using QuotesApi.Models;
 using QuotesApi.Services;
@@ -25,7 +27,7 @@ public static class AuthEndpointExtensions
         LoginRequest request,
         QuotesDbContext context,
         TokenService tokenService,
-        IConfiguration configuration,
+        IOptionsSnapshot<JwtOptions> jwtOptions,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Email) ||
@@ -71,8 +73,8 @@ public static class AuthEndpointExtensions
         {
             access_token = accessToken,
             refresh_token = rawRefreshToken,
-            expires_in = configuration
-                .GetValue<int>("Jwt:ExpiryMinutes") * 60
+            expires_in = (int)jwtOptions.Value
+                .AccessTokenLifetime.TotalSeconds
         });
     }
 
@@ -80,7 +82,7 @@ public static class AuthEndpointExtensions
         RefreshRequest request,
         QuotesDbContext context,
         TokenService tokenService,
-        IConfiguration configuration,
+        IOptionsSnapshot<JwtOptions> jwtOptions,
         IClock clock,
         ILogger<TokenService> logger,
         RefreshTokenValidator refreshTokenValidator,
@@ -179,8 +181,8 @@ public static class AuthEndpointExtensions
         {
             access_token = accessToken,
             refresh_token = rawRefreshToken,
-            expires_in = configuration
-                .GetValue<int>("Jwt:ExpiryMinutes") * 60
+            expires_in = (int)jwtOptions.Value
+                .AccessTokenLifetime.TotalSeconds
         });
     }
     private static async Task<IResult> RevokeFamilyForReuse(

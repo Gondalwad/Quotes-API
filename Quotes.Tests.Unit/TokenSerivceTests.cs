@@ -1,6 +1,7 @@
 using FluentAssertions;
 using NSubstitute;
-using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
+using QuotesApi.Options;
 using QuotesApi.Models;
 using QuotesApi.Services;
 using System.IdentityModel.Tokens.Jwt;
@@ -8,20 +9,20 @@ using System.Security.Cryptography;
 
 public class TokenServiceTests
 {
-    private static IConfiguration CreateConfiguration(
+    private static IOptionsSnapshot<JwtOptions> CreateOptions(
         int expiryDays = 7, int expiryMinutes = 15)
     {
-        return new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Jwt:Key"] = Convert.ToBase64String(
-                    RandomNumberGenerator.GetBytes(32)),
-                ["Jwt:Issuer"] = "QuotesApi",
-                ["Jwt:Audience"] = "QuotesApi",
-                ["Jwt:ExpiryMinutes"] = expiryMinutes.ToString(),
-                ["Jwt:RefreshTokenExpiryDays"] = expiryDays.ToString()
-            })
-            .Build();
+        var options = Substitute.For<IOptionsSnapshot<JwtOptions>>();
+        options.Value.Returns(new JwtOptions
+        {
+            SigningKey = Convert.ToBase64String(
+                RandomNumberGenerator.GetBytes(32)),
+            Issuer = "QuotesApi",
+            Audience = "QuotesApi",
+            AccessTokenLifetime = TimeSpan.FromMinutes(expiryMinutes),
+            RefreshTokenLifetime = TimeSpan.FromDays(expiryDays)
+        });
+        return options;
     }
 
     [Fact]
@@ -29,7 +30,7 @@ public class TokenServiceTests
     {
         // Arrange
         var clock = Substitute.For<IClock>();
-        var sut = new TokenService(CreateConfiguration(), clock);
+        var sut = new TokenService(CreateOptions(), clock);
 
         // Act
         var result = sut.GenerateRefreshToken();
@@ -43,7 +44,7 @@ public class TokenServiceTests
     {
         // Arrange
         var clock = Substitute.For<IClock>();
-        var sut = new TokenService(CreateConfiguration(), clock);
+        var sut = new TokenService(CreateOptions(), clock);
 
         // Act
         var first = sut.GenerateRefreshToken();
@@ -58,7 +59,7 @@ public class TokenServiceTests
     {
         // Arrange
         var clock = Substitute.For<IClock>();
-        var sut = new TokenService(CreateConfiguration(), clock);
+        var sut = new TokenService(CreateOptions(), clock);
 
         // Act
         var result = sut.HashToken("abc");
@@ -74,7 +75,7 @@ public class TokenServiceTests
     {
         // Arrange
         var clock = Substitute.For<IClock>();
-        var sut = new TokenService(CreateConfiguration(), clock);
+        var sut = new TokenService(CreateOptions(), clock);
 
         // Act
         var first = sut.HashToken("token");
@@ -89,7 +90,7 @@ public class TokenServiceTests
     {
         // Arrange
         var clock = Substitute.For<IClock>();
-        var sut = new TokenService(CreateConfiguration(), clock);
+        var sut = new TokenService(CreateOptions(), clock);
 
         // Act
         var first = sut.HashToken("token1");
@@ -114,7 +115,7 @@ public class TokenServiceTests
         clock.UtcNow.Returns(now);
 
         var sut = new TokenService(
-            CreateConfiguration(expiryDays: days), clock);
+            CreateOptions(expiryDays: days), clock);
 
         var familyId = Guid.NewGuid();
 
@@ -139,7 +140,7 @@ public class TokenServiceTests
         // Arrange
         var clock = Substitute.For<IClock>();
         var sut = new TokenService(
-            CreateConfiguration(expiryDays: days), clock);
+            CreateOptions(expiryDays: days), clock);
 
         // Act
         Action act = () => sut.CreateRefreshToken(
@@ -148,7 +149,7 @@ public class TokenServiceTests
         // Assert
         act.Should().Throw<InvalidOperationException>()
             .WithMessage(
-                "Jwt:RefreshTokenExpiryDays must be configured to a positive value.");
+                "Jwt:RefreshTokenLifetime must be configured to a positive value.");
     }
 
     [Fact]
@@ -159,7 +160,7 @@ public class TokenServiceTests
         clock.UtcNow.Returns(new DateTimeOffset(
             2026, 12, 9, 10, 0, 0, TimeSpan.Zero));
 
-        var sut = new TokenService(CreateConfiguration(), clock);
+        var sut = new TokenService(CreateOptions(), clock);
 
         var user = new User
         {
@@ -198,7 +199,7 @@ public class TokenServiceTests
         clock.UtcNow.Returns(now);
 
         var sut = new TokenService(
-            CreateConfiguration(expiryMinutes: 15), clock);
+            CreateOptions(expiryMinutes: 15), clock);
 
         var user = new User
         {

@@ -91,17 +91,17 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
     protected override IHost CreateHost(IHostBuilder builder)
     {
         // Host configuration is visible while Program.cs builds its
-        // services (AddInfrastructure reads Jwt:Key eagerly).
+        // services (JwtOptions is validated on startup).
         builder.ConfigureHostConfiguration(config =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:DefaultConnection"] = _connectionString,
-                ["Jwt:Key"] = JwtKey,
+                ["Jwt:SigningKey"] = JwtKey,
                 ["Jwt:Issuer"] = Issuer,
                 ["Jwt:Audience"] = Audience,
-                ["Jwt:ExpiryMinutes"] = "15",
-                ["Jwt:RefreshTokenExpiryDays"] = "7",
+                ["Jwt:AccessTokenLifetime"] = "00:15:00",
+                ["Jwt:RefreshTokenLifetime"] = "7.00:00:00",
                 ["Entra:TenantId"] = Guid.Empty.ToString(),
                 ["Entra:ClientId"] = Guid.Empty.ToString()
             });
