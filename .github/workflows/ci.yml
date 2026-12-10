@@ -28,10 +28,10 @@ jobs:
       - name: Run All Tests
         run: >
           dotnet test QuotesApi.slnx
-            --configuration Release
-            --no-build
-            --logger "trx;LogFileName=test-results.trx"
-            --collect:"XPlat Code Coverage"
+          --configuration Release
+          --no-build
+          --logger "trx;LogFileName=test-results.trx"
+          --collect:"XPlat Code Coverage"
 
       # Replace the individual test steps with a single step that runs all tests in the solution QuotesApi.slnx.
       # - name: Run tests
@@ -47,7 +47,7 @@ jobs:
       # - name: Run Integration Tests (SQL Server via Testcontainers)
       #   run: dotnet test Quotes.Tests.Integration/Quotes.Tests.Integration.csproj --configuration Release
 
-      - name : Install ReportGenerator
+      - name: Install ReportGenerator
         run: dotnet tool install --global dotnet-reportgenerator-globaltool
       
       - name: Merge coverage reports
