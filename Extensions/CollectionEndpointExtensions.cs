@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using QuotesApi.Models;
 using QuotesApi.Repositories;
 
@@ -15,6 +16,8 @@ public static class CollectionEndpointExtensions
         group.MapPost("/{id:int}/items", AddItem);
 
         group.MapDelete("/{id:int}/items/{quoteId:int}", RemoveItem);
+
+        group.MapDelete("/{id:int}", DeleteCollection);
 
         return app;
     }
@@ -111,6 +114,35 @@ public static class CollectionEndpointExtensions
         }
 
         await repository.UpdateAsync(
+            collection, cancellationToken);
+
+        return Results.NoContent();
+    }
+
+    // DELETE /api/collections/{id}: only the owner can delete a collection.
+    private static async Task<IResult> DeleteCollection(
+        int id,
+        ICollectionRepository repository,
+        ClaimsPrincipal user,
+        CancellationToken cancellationToken)
+    {
+        var collection = await repository.GetByIdAsync(
+            id, cancellationToken);
+
+        if (collection == null)
+        {
+            return Results.NotFound("Collection not found.");
+        }
+
+        var userId = user.FindFirst("sub")?.Value;
+
+        if (string.IsNullOrWhiteSpace(userId) ||
+            collection.OwnerId != userId)
+        {
+            return Results.Forbid();
+        }
+
+        await repository.DeleteAsync(
             collection, cancellationToken);
 
         return Results.NoContent();

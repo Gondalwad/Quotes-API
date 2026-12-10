@@ -12,3 +12,4 @@ node_modules/
 **/TestResults/
 CoverageReport/
 quotes.db
+CoverageResults/

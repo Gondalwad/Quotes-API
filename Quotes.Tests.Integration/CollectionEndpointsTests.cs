@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Quotes.Tests.Integration.Infrastructure;
 
 namespace Quotes.Tests.Integration;
@@ -196,6 +197,78 @@ public class CollectionEndpointsTests : IntegrationTestBase
     public async Task RemoveItem_WithoutToken_Returns401()
     {
         var response = await Client.DeleteAsync("/api/collections/1/items/1");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    // ---------- DELETE /api/collections/{id} ----------
+
+    [Fact]
+    public async Task Delete_ByOwner_Returns204AndRemovesCollectionWithItems()
+    {
+        var quoteId = await CreateQuoteViaApiAsync();
+        Authorize(CreateToken(WriteScope, subject: "1"));
+        var collectionId = await CreateCollectionAsync();
+        await Client.PostAsJsonAsync(
+            $"/api/collections/{collectionId}/items", new { quoteId });
+
+        var response = await Client.DeleteAsync($"/api/collections/{collectionId}");
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var remaining = await WithDbAsync(db =>
+            db.Collections.CountAsync(c => c.Id == collectionId));
+        var orphanedItems = await WithDbAsync(db =>
+            db.Database.SqlQuery<int>(
+                $"SELECT COUNT(*) AS [Value] FROM CollectionItems WHERE CollectionId = {collectionId}")
+                .SingleAsync());
+        Assert.Equal(0, remaining);
+        Assert.Equal(0, orphanedItems);
+        // The quote itself is not part of the collection aggregate.
+        Assert.Equal(HttpStatusCode.OK,
+            (await Client.GetAsync($"/api/quotes/{quoteId}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_ByNonOwner_Returns403AndCollectionRemains()
+    {
+        Authorize(CreateToken(WriteScope, subject: "1"));
+        var collectionId = await CreateCollectionAsync();
+
+        Authorize(CreateToken(WriteScope, subject: "2"));
+        var response = await Client.DeleteAsync($"/api/collections/{collectionId}");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var remaining = await WithDbAsync(db =>
+            db.Collections.CountAsync(c => c.Id == collectionId));
+        Assert.Equal(1, remaining);
+    }
+
+    [Fact]
+    public async Task Delete_MissingCollection_Returns404()
+    {
+        Authorize(CreateToken(WriteScope));
+
+        var response = await Client.DeleteAsync("/api/collections/9999");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_WithoutCollectionsWriteScope_Returns403()
+    {
+        Authorize(CreateToken(WriteScope));
+        var collectionId = await CreateCollectionAsync();
+
+        Authorize(CreateToken("quotes.write"));
+        var response = await Client.DeleteAsync($"/api/collections/{collectionId}");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Delete_WithoutToken_Returns401()
+    {
+        var response = await Client.DeleteAsync("/api/collections/1");
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }

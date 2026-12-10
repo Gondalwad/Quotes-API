@@ -15,6 +15,6 @@ public interface ICollectionRepository
     Task UpdateAsync(
         Collection collection, CancellationToken cancellationToken); // cancellation token for async operations
 
-    Task<bool> DeleteAsync(
-        int id, CancellationToken cancellationToken); // cancellation token for async operations
+    Task DeleteAsync(
+        Collection collection, CancellationToken cancellationToken); // cancellation token for async operations
 }

@@ -41,21 +41,14 @@ public class CollectionRepository : ICollectionRepository
         await _context.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<bool> DeleteAsync(
-        int id, CancellationToken cancellationToken) // cancellation token for async operations
+    // The caller loads the collection first (it needs it for the owner
+    // check), so this takes the entity instead of loading it again.
+    // Its items are owned entities and are deleted with it.
+    public async Task DeleteAsync(
+        Collection collection, CancellationToken cancellationToken) // cancellation token for async operations
     {
-        var collection = await GetByIdAsync(
-            id, cancellationToken);
-
-        if (collection == null)
-        {
-            return false;
-        }
-
         _context.Collections.Remove(collection);
 
         await _context.SaveChangesAsync(cancellationToken);
-
-        return true;
     }
 }
