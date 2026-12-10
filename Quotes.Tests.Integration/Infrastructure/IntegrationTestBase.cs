@@ -84,6 +84,39 @@ public abstract class IntegrationTestBase : IAsyncLifetime
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
+    /// <summary>
+    /// Creates a token shaped like an Entra access token ("scp" claim).
+    /// By default it is signed with the factory's stand-in Entra key.
+    /// </summary>
+    protected string CreateEntraToken(
+        string scp,
+        string subject = "entra-user",
+        string? issuer = null,
+        string? signingKey = null)
+    {
+        var key = new SymmetricSecurityKey(
+            Convert.FromBase64String(signingKey ?? Factory.EntraSigningKey));
+
+        var claims = new[]
+        {
+            new Claim("sub", subject),
+            new Claim("scp", scp)
+        };
+
+        var now = DateTime.UtcNow;
+
+        var token = new JwtSecurityToken(
+            issuer: issuer ?? QuotesApiFactory.EntraIssuer,
+            audience: QuotesApiFactory.EntraAudience,
+            claims: claims,
+            notBefore: now.AddMinutes(-1),
+            expires: now.AddMinutes(15),
+            signingCredentials: new SigningCredentials(
+                key, SecurityAlgorithms.HmacSha256));
+
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
     protected HttpClient CreateAuthorizedClient(
         string scope, string subject = "1")
     {

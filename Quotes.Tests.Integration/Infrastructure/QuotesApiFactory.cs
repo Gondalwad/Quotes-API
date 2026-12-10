@@ -1,4 +1,7 @@
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -9,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using QuotesApi.Data;
+using QuotesApi.Extensions;
 
 namespace Quotes.Tests.Integration.Infrastructure;
 
@@ -40,6 +44,17 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
 
     public FakeClock Clock { get; } = new();
 
+    // Matches the Entra:TenantId / Entra:ClientId values configured below.
+    public static readonly string EntraIssuer =
+        $"https://login.microsoftonline.com/{Guid.Empty}/v2.0";
+
+    public static readonly string EntraAudience = Guid.Empty.ToString();
+
+    // Stands in for Entra's signing key: tokens signed with it are
+    // "issued by Entra" as far as the app can tell.
+    public string EntraSigningKey { get; } =
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -55,6 +70,21 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
 
             services.RemoveAll<IClock>();
             services.AddSingleton<IClock>(Clock);
+
+            // Give the Entra scheme its signing keys directly instead of
+            // fetching them from login.microsoftonline.com. The app's
+            // validation rules (issuer, audience, lifetime) are unchanged.
+            services.Configure<JwtBearerOptions>(AuthSchemes.Entra, options =>
+            {
+                var configuration = new OpenIdConnectConfiguration
+                {
+                    Issuer = EntraIssuer
+                };
+                configuration.SigningKeys.Add(new SymmetricSecurityKey(
+                    Convert.FromBase64String(EntraSigningKey)));
+
+                options.Configuration = configuration;
+            });
         });
     }
 

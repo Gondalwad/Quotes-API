@@ -5,7 +5,7 @@ using QuotesApi.Repositories;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using QuotesApi.Services;
-using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using QuotesApi.Authorization;
 namespace QuotesApi.Extensions;
@@ -32,10 +32,13 @@ public static class InfrastructureExtensions
     var clientId = configuration["Entra:ClientId"];
 
     var entraIssuer = $"https://login.microsoftonline.com/{tenantId}/v2.0";
-    
-    services.AddAuthentication(
-        "DynamicJwt")
-        .AddJwtBearer("InternalJwt", options =>
+
+    // Both schemes are registered and every policy lists both of them.
+    // Each scheme fully validates the token (signature, issuer, audience,
+    // lifetime) on its own, so nothing is read from the token before it
+    // is validated.
+    services.AddAuthentication(AuthSchemes.Internal)
+        .AddJwtBearer(AuthSchemes.Internal, options =>
         {
             options.MapInboundClaims = false; 
             options.TokenValidationParameters =
@@ -56,9 +59,12 @@ public static class InfrastructureExtensions
                         SecurityAlgorithms.HmacSha256
                     },
 
-                    ClockSkew = TimeSpan.Zero
+                    ClockSkew = TimeSpan.Zero,
+
+                    // Identifies which scheme validated the principal.
+                    AuthenticationType = AuthSchemes.Internal
                 };
-        }).AddJwtBearer("EntraJwt", options =>
+        }).AddJwtBearer(AuthSchemes.Entra, options =>
         {
             options.Authority = entraIssuer;
             options.Audience = clientId;
@@ -71,31 +77,20 @@ public static class InfrastructureExtensions
                 ValidateIssuerSigningKey = true,
                 ValidIssuer = entraIssuer,
                 ValidAudience = clientId,
-                ClockSkew = TimeSpan.Zero
+                ClockSkew = TimeSpan.Zero,
+                AuthenticationType = AuthSchemes.Entra
             };
-        }).AddPolicyScheme("DynamicJwt", "JWT Selector", options =>
-        {
-            options.ForwardDefaultSelector = context =>
+
+            // This scheme also sees every internal token. If Entra's signing
+            // keys can't be fetched, fail this scheme only, instead of
+            // returning a 500 for requests that use internal tokens.
+            options.Events = new JwtBearerEvents
             {
-                var authorization =
-                    context.Request.Headers.Authorization.ToString();
-
-                if (authorization.StartsWith(
-                    "Bearer ", StringComparison.OrdinalIgnoreCase))
+                OnAuthenticationFailed = context =>
                 {
-                    var token = authorization.Substring(7).Trim();
-                    var handler = new JwtSecurityTokenHandler();
-
-                    if (handler.CanReadToken(token))
-                    {
-                        var jwt = handler.ReadJwtToken(token);
-
-                        if (jwt.Issuer == entraIssuer)
-                            return "EntraJwt";
-                    }
+                    context.Fail(context.Exception);
+                    return Task.CompletedTask;
                 }
-
-                return "InternalJwt";
             };
         });
 
@@ -104,57 +99,56 @@ public static class InfrastructureExtensions
         services.AddAuthorization(options =>
         {
             options.AddPolicy("can-delete-quote", policy =>
-            {
-                policy.RequireAuthenticatedUser();
-                policy.AddRequirements(new QuoteOwnerRequirement());
-            });
+                RequireValidatedUser(policy)
+                    .AddRequirements(new QuoteOwnerRequirement()));
             
             options.AddPolicy("can-edit-collections", policy =>
-            {
-                policy.RequireAuthenticatedUser();
-                policy.RequireAssertion(context =>
-                    context.User.Claims
-                        .Where(claim => claim.Type == "scope" ||
-                                        claim.Type == "scp")
-                        .Any(claim => claim.Value
-                            .Split(' ')
-                            .Contains("collections.write")));
-            });
+                RequireValidatedUser(policy)
+                    .RequireAssertion(context =>
+                        HasScope(context.User, "collections.write")));
+
+            options.AddPolicy("can-edit-quotes", policy =>
+                RequireValidatedUser(policy)
+                    .RequireAssertion(context =>
+                        HasScope(context.User, "quotes.write")));
 
             options.DefaultPolicy =
-                new Microsoft.AspNetCore.Authorization
-                    .AuthorizationPolicyBuilder("DynamicJwt")
-                    .RequireAuthenticatedUser()
-                    .RequireAssertion(context =>
-                    {
-                        if (context.User.FindFirst("iss")?.Value == entraIssuer)
-                        {
-                            return context.User.FindAll("scp")
-                                .Any(claim => claim.Value
-                                    .Split(' ')
-                                    .Contains("access_as_user"));
-                        }
-
-                        return true;
-                    })
+                RequireValidatedUser(new AuthorizationPolicyBuilder())
                     .Build();
-                    // Add custom policies below
-                    options.AddPolicy("can-edit-quotes", policy =>
-                    {
-                        policy.RequireAuthenticatedUser();
-
-                        policy.RequireAssertion(context =>
-                            context.User.Claims
-                                .Where(claim => claim.Type == "scope" ||
-                                                claim.Type == "scp")
-                                .Any(claim => claim.Value
-                                    .Split(' ')
-                                    .Contains("quotes.write")));
-                    });
         });
         
         return services;
     }
-    
-    
+
+    // Base for every policy: authenticate with either scheme, and require
+    // tokens issued by Entra to carry the app's "access_as_user" scope.
+    private static AuthorizationPolicyBuilder RequireValidatedUser(
+        AuthorizationPolicyBuilder policy) =>
+        policy
+            .AddAuthenticationSchemes(AuthSchemes.Internal, AuthSchemes.Entra)
+            .RequireAuthenticatedUser()
+            .RequireAssertion(context =>
+                !IsEntraUser(context.User) ||
+                HasScope(context.User, "access_as_user"));
+
+    // AuthenticationType is set by the scheme that validated the token,
+    // so it can't be forged through token contents.
+    private static bool IsEntraUser(ClaimsPrincipal user) =>
+        user.Identities.Any(identity =>
+            identity.IsAuthenticated &&
+            identity.AuthenticationType == AuthSchemes.Entra);
+
+    // Internal tokens carry "scope"; Entra tokens carry "scp".
+    private static bool HasScope(ClaimsPrincipal user, string scope) =>
+        user.Claims
+            .Where(claim => claim.Type == "scope" || claim.Type == "scp")
+            .Any(claim => claim.Value
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Contains(scope));
+}
+
+public static class AuthSchemes
+{
+    public const string Internal = "InternalJwt";
+    public const string Entra = "EntraJwt";
 }
