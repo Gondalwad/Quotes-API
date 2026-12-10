@@ -83,6 +83,7 @@ public static class AuthEndpointExtensions
         IConfiguration configuration,
         IClock clock,
         ILogger<TokenService> logger,
+        RefreshTokenValidator refreshTokenValidator,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.RefreshToken))
@@ -106,27 +107,19 @@ public static class AuthEndpointExtensions
                 t => t.Token == hashedToken,
                 cancellationToken);
 
-        if (oldToken == null)
-        {
-            return Results.Unauthorized();
-        }
+        // Validate the refresh token using our new validator.
+        var status = refreshTokenValidator.Validate(oldToken);
 
         // Detect reuse of an already replaced token.
-        if (oldToken.ReplacedByToken != null)
+        if (status == RefreshTokenStatus.Reused)
         {
             return await RevokeFamilyForReuse(
-                context, transaction, logger, oldToken, now,
+                context, transaction, logger, oldToken!, now,
                 cancellationToken);
         }
 
-        // Check whether the token is revoked.
-        if (oldToken.RevokedAt != null)
-        {
-            return Results.Unauthorized();
-        }
-
-        // Check whether the token is expired.
-        if (oldToken.ExpiresAt <= now)
+        // Reject missing, revoked or expired tokens.
+        if (status != RefreshTokenStatus.Valid || oldToken == null)
         {
             return Results.Unauthorized();
         }
@@ -164,10 +157,9 @@ public static class AuthEndpointExtensions
                         t => t.ReplacedByToken, newToken.Token),
                 cancellationToken);
 
+        // Handle concurrent refresh-token reuse.
         if (updated == 0)
         {
-            // Another request rotated this token between our read and
-            // our update: it has now been presented twice -> reuse.
             return await RevokeFamilyForReuse(
                 context, transaction, logger, oldToken, now,
                 cancellationToken);
@@ -190,7 +182,6 @@ public static class AuthEndpointExtensions
                 .GetValue<int>("Jwt:ExpiryMinutes") * 60
         });
     }
-
     private static async Task<IResult> RevokeFamilyForReuse(
         QuotesDbContext context,
         Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction,

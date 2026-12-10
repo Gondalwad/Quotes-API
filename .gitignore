@@ -9,4 +9,6 @@ node_modules/
 .env
 .env.*
 !.env.example
-appsettings.json
+**/TestResults/
+CoverageReport/
+quotes.db
