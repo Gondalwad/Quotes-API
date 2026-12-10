@@ -3,27 +3,95 @@ name: Quotes API CI
 on:
   push:
   pull_request:
+    branches:
+      - main
 
 jobs:
-  test:
+  build-and-test:
     runs-on: ubuntu-latest   # has Docker, which Testcontainers needs
 
     steps:
-      - uses: actions/checkout@v4
+      - name: checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-dotnet@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
 
-      - name: Run tests
-        run: dotnet test QuotesApi.Tests/QuotesApi.Tests.csproj --configuration Release
-      
-      - name: Run Unit Tests
-        run: dotnet test Quotes.Tests.Unit/Quotes.Tests.Unit.csproj --configuration Release
+      - name: Restore dependencies
+        run: dotnet restore QuotesApi.slnx
 
-      # Optional: pull the image in its own step so its time shows separately in the log
+      - name: Build solution
+        run: dotnet build QuotesApi.slnx --configuration Release --no-restore
+
+      - name: Run All Tests
+        run: >
+          dotnet test QuotesApi.slnx
+            --configuration Release
+            --no-build
+            --logger "trx;LogFileName=test-results.trx"
+            --collect:"XPlat Code Coverage"
+
+      # Replace the individual test steps with a single step that runs all tests in the solution QuotesApi.slnx.
+      # - name: Run tests
+      #   run: dotnet test QuotesApi.Tests/QuotesApi.Tests.csproj --configuration Release
+      
+      # - name: Run Unit Tests
+      #   run: dotnet test Quotes.Tests.Unit/Quotes.Tests.Unit.csproj --configuration Release
+
+      # # Optional: pull the image in its own step so its time shows separately in the log
       - name: Pull SQL Server 2022 image
         run: docker pull mcr.microsoft.com/mssql/server:2022-latest
 
-      - name: Run Integration Tests (SQL Server via Testcontainers)
-        run: dotnet test Quotes.Tests.Integration/Quotes.Tests.Integration.csproj --configuration Release
+      # - name: Run Integration Tests (SQL Server via Testcontainers)
+      #   run: dotnet test Quotes.Tests.Integration/Quotes.Tests.Integration.csproj --configuration Release
+
+      - name : Install ReportGenerator
+        run: dotnet tool install --global dotnet-reportgenerator-globaltool
+      
+      - name: Merge coverage reports
+        run: >
+          reportgenerator
+          "-reports:**/coverage.cobertura.xml"
+          "-targetdir:CoverageReport"
+          "-reporttypes:Cobertura;Html;TextSummary"
+      
+      - name: Enforce minimum 70% coverage
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+
+          root = ET.parse("CoverageReport/Cobertura.xml").getroot()
+
+          covered = int(root.attrib["lines-covered"])
+          total = int(root.attrib["lines-valid"])
+
+          if total == 0:
+              raise SystemExit("No coverage data found")
+
+          coverage = covered / total * 100
+
+          print(f"Line coverage: {coverage:.2f}%")
+
+          if coverage < 70:
+              raise SystemExit("FAILED: Coverage is below 70%")
+
+          print("PASSED: Coverage requirement satisfied")
+          PY
+      
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: '**/TestResults/**/*.trx'
+
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: code-coverage
+          path: |
+            **/coverage.cobertura.xml
+            CoverageReport/
