@@ -2,7 +2,7 @@ using QuotesApi.Data;
 using QuotesApi.Models;
 using QuotesApi.Services;
 using Microsoft.EntityFrameworkCore;
-
+using QuotesApi.Observability;
 namespace QuotesApi.Extensions;
 
 public static class AuthEndpointExtensions
@@ -86,6 +86,7 @@ public static class AuthEndpointExtensions
         RefreshTokenValidator refreshTokenValidator,
         CancellationToken cancellationToken)
     {
+        using var activity = Telemetry.Source.StartActivity("auth.refresh-token");
         if (string.IsNullOrWhiteSpace(request.RefreshToken))
         {
             return Results.BadRequest(
@@ -132,7 +133,7 @@ public static class AuthEndpointExtensions
         {
             return Results.Unauthorized();
         }
-
+        activity?.SetTag("user.id", user.Id);
         // Generate a new refresh token.
         string rawRefreshToken =
             tokenService.GenerateRefreshToken();
@@ -173,7 +174,7 @@ public static class AuthEndpointExtensions
             tokenService.GenerateAccessToken(user);
 
         await transaction.CommitAsync(cancellationToken);
-
+        activity?.SetTag("auth.result", "success");
         return Results.Ok(new
         {
             access_token = accessToken,
