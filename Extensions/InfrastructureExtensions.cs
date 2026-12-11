@@ -8,6 +8,8 @@ using QuotesApi.Services;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using QuotesApi.Authorization;
+using Microsoft.Extensions.Options;
+using QuotesApi.Options;
 namespace QuotesApi.Extensions;
 
 public static class InfrastructureExtensions
@@ -25,8 +27,21 @@ public static class InfrastructureExtensions
         services.AddSingleton<IClock, SystemClock>(); // added singledton for IClock and SystemClock
         services.AddScoped<TokenService>();
         services.AddScoped<RefreshTokenValidator>();
-        var key = Convert.FromBase64String(
-    configuration["Jwt:Key"]!);
+
+        // Typed "Jwt" section. Same as services.Configure<JwtOptions>(...),
+        // plus validation that fails at startup instead of on first login.
+        services.AddOptions<JwtOptions>()
+            .Bind(configuration.GetSection(JwtOptions.SectionName))
+            .Validate(o => !string.IsNullOrWhiteSpace(o.Issuer) &&
+                           !string.IsNullOrWhiteSpace(o.Audience),
+                "Jwt:Issuer and Jwt:Audience are required.")
+            .Validate(o => IsValidSigningKey(o.SigningKey),
+                "Jwt:SigningKey must be a base64 key of at least 32 bytes " +
+                "(set it with user-secrets or Key Vault, never appsettings).")
+            .Validate(o => o.AccessTokenLifetime > TimeSpan.Zero &&
+                           o.RefreshTokenLifetime > TimeSpan.Zero,
+                "Jwt token lifetimes must be positive.")
+            .ValidateOnStart();
 
     var tenantId = configuration["Entra:TenantId"];
     var clientId = configuration["Entra:ClientId"];
@@ -38,33 +53,8 @@ public static class InfrastructureExtensions
     // lifetime) on its own, so nothing is read from the token before it
     // is validated.
     services.AddAuthentication(AuthSchemes.Internal)
-        .AddJwtBearer(AuthSchemes.Internal, options =>
-        {
-            options.MapInboundClaims = false; 
-            options.TokenValidationParameters =
-                new TokenValidationParameters
-                {
-                    ValidateIssuer = true,
-                    ValidateAudience = true,
-                    ValidateLifetime = true,
-                    ValidateIssuerSigningKey = true,
-
-                    ValidIssuer = configuration["Jwt:Issuer"],
-                    ValidAudience = configuration["Jwt:Audience"],
-
-                    IssuerSigningKey = new SymmetricSecurityKey(key),
-
-                    ValidAlgorithms = new[]
-                    {
-                        SecurityAlgorithms.HmacSha256
-                    },
-
-                    ClockSkew = TimeSpan.Zero,
-
-                    // Identifies which scheme validated the principal.
-                    AuthenticationType = AuthSchemes.Internal
-                };
-        }).AddJwtBearer(AuthSchemes.Entra, options =>
+        .AddJwtBearer(AuthSchemes.Internal)
+        .AddJwtBearer(AuthSchemes.Entra, options =>
         {
             options.Authority = entraIssuer;
             options.Audience = clientId;
@@ -94,6 +84,42 @@ public static class InfrastructureExtensions
             };
         });
 
+        // The internal scheme reads its settings from JwtOptions when it is
+        // first used, instead of reading raw configuration at startup.
+        // JwtBearerOptions is cached for the app's lifetime, so IOptions
+        // (not IOptionsSnapshot) is the right dependency here.
+        services.AddOptions<JwtBearerOptions>(AuthSchemes.Internal)
+            .Configure<IOptions<JwtOptions>>((options, jwtOptions) =>
+            {
+                var jwt = jwtOptions.Value;
+
+                options.MapInboundClaims = false;
+                options.TokenValidationParameters =
+                    new TokenValidationParameters
+                    {
+                        ValidateIssuer = true,
+                        ValidateAudience = true,
+                        ValidateLifetime = true,
+                        ValidateIssuerSigningKey = true,
+
+                        ValidIssuer = jwt.Issuer,
+                        ValidAudience = jwt.Audience,
+
+                        IssuerSigningKey = new SymmetricSecurityKey(
+                            Convert.FromBase64String(jwt.SigningKey)),
+
+                        ValidAlgorithms = new[]
+                        {
+                            SecurityAlgorithms.HmacSha256
+                        },
+
+                        ClockSkew = TimeSpan.Zero,
+
+                        // Identifies which scheme validated the principal.
+                        AuthenticationType = AuthSchemes.Internal
+                    };
+            });
+
         services.AddScoped<IAuthorizationHandler, QuoteOwnerHandler>();
         
         services.AddAuthorization(options =>
@@ -118,6 +144,16 @@ public static class InfrastructureExtensions
         });
         
         return services;
+    }
+
+    private static bool IsValidSigningKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key))
+            return false;
+
+        var buffer = new byte[key.Length];
+        return Convert.TryFromBase64String(key, buffer, out var length) &&
+               length >= 32;
     }
 
     // Base for every policy: authenticate with either scheme, and require

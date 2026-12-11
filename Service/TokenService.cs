@@ -4,27 +4,29 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Extensions.Options;
+using QuotesApi.Options;
 
 namespace QuotesApi.Services;
 
 public class TokenService
 {
-    private readonly IConfiguration _configuration;
+    private readonly JwtOptions _jwt;
     private readonly IClock _clock;
 
+    // TokenService is scoped, so IOptionsSnapshot gives it the "Jwt"
+    // section as it is at the start of each request (picks up changes).
     public TokenService(
-        IConfiguration configuration,
+        IOptionsSnapshot<JwtOptions> jwtOptions,
         IClock clock)
     {
-        _configuration = configuration;
+        _jwt = jwtOptions.Value;
         _clock = clock;
     }
 
     public string GenerateAccessToken(User user)
     {
-        string secretKey = _configuration["Jwt:Key"]!;
-
-        byte[] keyBytes = Convert.FromBase64String(secretKey);
+        byte[] keyBytes = Convert.FromBase64String(_jwt.SigningKey);
 
         var securityKey = new SymmetricSecurityKey(keyBytes);
 
@@ -46,15 +48,12 @@ public class TokenService
             
         };
 
-        int expiryMinutes =
-            _configuration.GetValue<int>("Jwt:ExpiryMinutes");
-
         var token = new JwtSecurityToken(
-            issuer: _configuration["Jwt:Issuer"],
-            audience: _configuration["Jwt:Audience"],
+            issuer: _jwt.Issuer,
+            audience: _jwt.Audience,
             claims: claims,
             expires: _clock.UtcNow.UtcDateTime
-                .AddMinutes(expiryMinutes),
+                .Add(_jwt.AccessTokenLifetime),
             signingCredentials: credentials);
 
         var tokenHandler = new JwtSecurityTokenHandler();
@@ -83,13 +82,10 @@ public class TokenService
         string rawToken,
         Guid familyId)
     {
-        int expiryDays = _configuration
-            .GetValue<int>("Jwt:RefreshTokenExpiryDays");
-
-        if (expiryDays <= 0)
+        if (_jwt.RefreshTokenLifetime <= TimeSpan.Zero)
         {
             throw new InvalidOperationException(
-                "Jwt:RefreshTokenExpiryDays must be configured to a positive value.");
+                "Jwt:RefreshTokenLifetime must be configured to a positive value.");
         }
 
         var refreshToken = new RefreshToken
@@ -98,7 +94,7 @@ public class TokenService
             UserId = userId,
             FamilyId = familyId,
             ExpiresAt = _clock.UtcNow.UtcDateTime
-                .AddDays(expiryDays)
+                .Add(_jwt.RefreshTokenLifetime)
         };
 
         return refreshToken;

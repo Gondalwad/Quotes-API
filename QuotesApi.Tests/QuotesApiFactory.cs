@@ -29,11 +29,11 @@ public class QuotesApiFactory : WebApplicationFactory<Program>
                     ["ConnectionStrings:DefaultConnection"] =
                         $"Data Source={_dbPath}",
 
-                    ["Jwt:Key"] = JwtKey,
+                    ["Jwt:SigningKey"] = JwtKey,
                     ["Jwt:Issuer"] = "QuotesApi",
                     ["Jwt:Audience"] = "QuotesApi",
-                    ["Jwt:ExpiryMinutes"] = "15",
-                    ["Jwt:RefreshTokenExpiryDays"] = "7",
+                    ["Jwt:AccessTokenLifetime"] = "00:15:00",
+                    ["Jwt:RefreshTokenLifetime"] = "7.00:00:00",
 
                     ["Entra:TenantId"] = Guid.Empty.ToString(),
                     ["Entra:ClientId"] = Guid.Empty.ToString()

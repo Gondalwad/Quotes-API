@@ -10,39 +10,98 @@ using System.Diagnostics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using OpenTelemetry.Exporter;
+using Azure.Identity;
+using Azure.Monitor.OpenTelemetry.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+var vaultUri = builder.Configuration["KeyVault:VaultUri"];
+
+// Key Vault is opt-in: set KeyVault:VaultUri (user secrets or environment
+// variable). The "Testing" environment used by the test suites never
+// contacts Azure, so tests and CI need no Azure credentials.
+if (!string.IsNullOrWhiteSpace(vaultUri) &&
+    !builder.Environment.IsEnvironment("Testing"))
+{
+    builder.Configuration.AddAzureKeyVault(
+        new Uri(vaultUri),
+        new DefaultAzureCredential());
+}
+
 builder.Logging.ClearProviders();
-builder.Host.UseSerilog((context, services, configuration) => configuration
-    .ReadFrom.Configuration(context.Configuration)
-    .ReadFrom.Services(services)
-    .Enrich.FromLogContext()
-);
 
 // Register services
 builder.Services.AddInfrastructure(builder.Configuration);
 
 /*Configures OpenTelemetry distributed tracing to collect application, 
   database, and HTTP telemetry and export traces via OTLP to an observability backend.*/
-builder.Services.AddOpenTelemetry()
+var connectionString =
+    builder.Configuration["ApplicationInsights:ConnectionString"];
+
+var telemetry = builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource =>
         resource.AddService("QuotesApi"))
     .WithTracing(tracing =>
     {
         tracing
-            .AddAspNetCoreInstrumentation()
             .AddEntityFrameworkCoreInstrumentation()
+            .AddSource("QuotesApi");
+    });
+
+if (!string.IsNullOrWhiteSpace(connectionString))
+{
+    telemetry.UseAzureMonitor(options =>
+    {
+        options.ConnectionString = connectionString;
+
+        // Since 1.6.0 the default is a rate-limited sampler (5 traces/sec),
+        // which silently drops requests, spans and their logs. Keep
+        // everything so every request is available for KQL and alerts.
+        options.SamplingRatio = 1.0f;
+        options.TracesPerSecond = null;
+
+        // The trace-based log filter drops request-scoped logs (it keeps a
+        // log only when TraceFlags == Recorded exactly). With 100% sampling
+        // it filters nothing useful, so turn it off and keep every log.
+        options.EnableTraceBasedLogsSampler = false;
+    });
+}
+else
+{
+    telemetry.WithTracing(tracing =>
+    {
+        tracing
+            .AddAspNetCoreInstrumentation()
             .AddHttpClientInstrumentation()
-            .AddSource("QuotesApi")
             .AddOtlpExporter(options =>
             {
-                options.Endpoint = new Uri(builder.Configuration["OpenTelemetry:Endpoint"] ?? "http://localhost:4317");
+                options.Endpoint = new Uri(
+                    builder.Configuration["OpenTelemetry:Endpoint"]
+                    ?? "http://localhost:4317");
+
                 options.Protocol = OtlpExportProtocol.Grpc;
             });
-});
+    });
+}
+
+// Registered once. writeToProviders forwards Serilog events to the
+// OpenTelemetry logger provider added by UseAzureMonitor, so they reach
+// Application Insights with the request's trace context.
+builder.Host.UseSerilog((context, services, configuration) =>
+{
+    configuration
+        .ReadFrom.Configuration(context.Configuration)
+        .ReadFrom.Services(services)
+        .Enrich.FromLogContext();
+}, writeToProviders: true);
 
 var app = builder.Build();
+
+app.Logger.LogInformation(
+    "Telemetry exporter: {TelemetryExporter}",
+    string.IsNullOrWhiteSpace(connectionString)
+        ? "OTLP (Jaeger)"
+        : "Azure Monitor");
 
 /*Adds the current request's TraceId to Serilog's LogContext,
    enabling log correlation and easier debugging across requests.*/
