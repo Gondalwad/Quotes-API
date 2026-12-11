@@ -33,6 +33,8 @@ builder.Logging.ClearProviders();
 // Register services
 builder.Services.AddInfrastructure(builder.Configuration);
 
+// Register HTTP resilience policies for external API calls
+builder.Services.AddHttpResilience();
 /*Configures OpenTelemetry distributed tracing to collect application, 
   database, and HTTP telemetry and export traces via OTLP to an observability backend.*/
 var connectionString =
@@ -141,6 +143,43 @@ app.MapCollectionEndpoints();
 
 // for health checks
 app.MapHealthChecks("/health");
+
+// development only api endpoints 
+if (app.Environment.IsDevelopment())
+{
+    int attempts = 0;
+
+    app.MapGet("/api/debug/unreliable", () =>
+    {
+        int attempt = Interlocked.Increment(ref attempts);
+
+        if (attempt % 3 != 0)
+        {
+            return Results.StatusCode(503);
+        }
+
+        return Results.Ok(new
+        {
+            message = "External service recovered",
+            attempt
+        });
+    });
+
+    app.MapGet("/api/debug/resilience",
+        async (IHttpClientFactory factory, CancellationToken ct) =>
+    {
+        var client = factory.CreateClient("external-api");
+
+        var response = await client.GetAsync(
+            "http://localhost:5000/api/debug/unreliable", ct);
+
+        return Results.Content(
+            await response.Content.ReadAsStringAsync(ct),
+            "application/json",
+            statusCode: (int)response.StatusCode);
+    });
+}
+
 app.Run();
 
 // Partial class for integration testing purposes
