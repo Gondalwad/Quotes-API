@@ -13,3 +13,5 @@ node_modules/
 CoverageReport/
 quotes.db
 CoverageResults/
+quotes.db-wal
+quotes.db-shm
