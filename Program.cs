@@ -95,6 +95,8 @@ builder.Host.UseSerilog((context, services, configuration) =>
         .Enrich.FromLogContext();
 }, writeToProviders: true);
 
+builder.Services.AddHealthChecks();
+
 var app = builder.Build();
 
 app.Logger.LogInformation(
@@ -137,6 +139,8 @@ app.MapQuoteEndpoints();
 
 app.MapCollectionEndpoints();
 
+// for health checks
+app.MapHealthChecks("/health");
 app.Run();
 
 // Partial class for integration testing purposes
