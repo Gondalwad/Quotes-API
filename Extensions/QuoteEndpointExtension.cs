@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using QuotesApi.Models;
 using QuotesApi.Repositories;
 using QuotesApi.Validators;
-
+using QuotesApi.Observability;
 namespace QuotesApi.Extensions;
 
 public static class QuoteEndpointExtensions
@@ -33,6 +33,13 @@ public static class QuoteEndpointExtensions
         int page = 1,
         int size = 10)
     {
+        // Artificial delay for telemetry testing purposes
+        // using (var activity = Telemetry.Source.StartActivity("quotes.artificial-delay"))
+        // {
+        //     Thread.Sleep(1500);
+        // }
+        // removed artificial delay for telemetry testing purposes
+
         var errors = PaginationValidator.Validate(page, size);
 
         // The above validations are now handled by PaginationValidator

@@ -40,12 +40,13 @@ var connectionString =
 
 var telemetry = builder.Services.AddOpenTelemetry()
     .ConfigureResource(resource =>
-        resource.AddService("QuotesApi"))
+        resource.AddService(serviceName: "QuotesApi"))
     .WithTracing(tracing =>
     {
         tracing
             .AddEntityFrameworkCoreInstrumentation()
             .AddSource("QuotesApi");
+            
     });
 
 if (!string.IsNullOrWhiteSpace(connectionString))
@@ -136,6 +137,55 @@ app.MapAuthEndpoints();
 app.MapQuoteEndpoints();
 
 app.MapCollectionEndpoints();
+
+/* N+1 query debug endpoint for development environment for telemetry testing */
+// if (app.Environment.IsDevelopment())
+// {
+//     app.MapGet("/api/debug/n-plus-one/", async (
+//         QuotesDbContext dbContext,
+//         CancellationToken cancellationToken) =>
+//     {
+//         // get ids of the first 10 quotes
+//         var quoteIds = await dbContext.Set<Quote>()
+//             .Select(q => q.Id)
+//             .Take(10)
+//             .ToListAsync(cancellationToken);
+
+//         var quotes = new List<Quote>();
+//         // fetch each quote individually to simulate N+1 query scenario
+//         foreach (var id in quoteIds)
+//         {
+//             var quote = await dbContext.Set<Quote>()
+//                 .AsNoTracking()
+//                 .FirstOrDefaultAsync(
+//                     q => q.Id == id,
+//                     cancellationToken);
+
+//             if (quote != null)
+//             {
+//                 quotes.Add(quote);
+//             }
+//         }
+
+//         return Results.Ok(quotes);
+//     });
+// }
+// replace above block of code with, 
+if (app.Environment.IsDevelopment())
+{
+    app.MapGet("/api/debug/n-plus-one/", async (
+        QuotesDbContext dbContext,
+        CancellationToken cancellationToken) =>
+    {
+        var quotes = await dbContext.Set<Quote>()
+            .AsNoTracking()
+            .Take(10)
+            .ToListAsync(cancellationToken);
+
+        return Results.Ok(quotes);
+    });
+}
+/******************/
 
 app.Run();
 
