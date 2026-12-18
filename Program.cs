@@ -135,7 +135,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     // Apply SQLite migrations at startup.
     // Azure SQL uses an existing, externally managed schema.
     // SQL Server-specific EF Core migrations are not configured yet.
-    if (dbContext.Database.IsSqlite() ||  app.Environment.IsEnvironment("Testing"))
+    if (app.Environment.IsEnvironment("Testing"))
     {
         await dbContext.Database.MigrateAsync();
     }
@@ -156,11 +156,14 @@ app.MapHealthChecks("/health");
 // Removed the development-only API endpoints
 // ---------
 
+// mark comments on below code
+// This section defines development-only API endpoints for debugging purposes.
 if(app.Environment.IsDevelopment())
 {
     app.MapGet("/api/debug/slow-quotes",
     async (QuotesDbContext db, CancellationToken ct) =>
     {
+        
         var authors = await db.Quotes
             .Select(q => q.Author)
             .Distinct()
@@ -168,20 +171,26 @@ if(app.Environment.IsDevelopment())
             .Take(100)
             .ToListAsync(ct);
 
-        var result = new List<object>();
-
-        foreach (var author in authors)
-        {
-            var quotes = await db.Quotes
-                .Where(q => q.Author == author)
-                .ToListAsync(ct);
-
-            result.Add(new
+        // this query is corrected version of fetching quotes for the selected authors
+        var quotes = await db.Quotes
+            .AsNoTracking()
+            .Where(q => authors.Contains(q.Author))
+            .Select(q => new
             {
-                Author = author,
-                Quotes = quotes
-            });
-        }
+                q.Id,
+                q.Author,
+                q.Text,
+                q.OwnerId,
+                q.OwnerIssuer
+            })
+            .ToListAsync(ct);
+
+        var groupedQuotes = quotes.ToLookup(q => q.Author);
+        var result = authors.Select(author => new
+        {
+            Author = author,
+            Quotes = groupedQuotes[author]
+        });
 
         return Results.Ok(result);
     });

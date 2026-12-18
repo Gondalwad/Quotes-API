@@ -54,7 +54,8 @@ namespace Quotes.Tests.Integration.SqlServerMigrations
 
                     b.Property<string>("Author")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<string>("OwnerId")
                         .HasColumnType("nvarchar(max)");
@@ -67,6 +68,8 @@ namespace Quotes.Tests.Integration.SqlServerMigrations
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Author");
 
                     b.ToTable("Quotes");
                 });

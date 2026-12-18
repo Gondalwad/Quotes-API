@@ -65,5 +65,14 @@ public class QuotesDbContext : DbContext
             .HasOne<User>()
             .WithMany()
             .HasForeignKey(t => t.UserId);
+
+        // We have altered the length of Author column in db to 100 characters
+        // so we need to set the max length in the model as well.
+        modelBuilder.Entity<Quote>()
+            .Property(q => q.Author)
+            .HasMaxLength(100);
+
+        modelBuilder.Entity<Quote>()
+            .HasIndex(q => q.Author);
     }
 }

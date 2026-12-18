@@ -19,22 +19,12 @@ public static class InfrastructureExtensions
         IConfiguration configuration)
     {
         services.AddDbContext<QuotesDbContext>(options =>
-        { // this change introduces support for multiple database providers (SqlServer and Sqlite)
-            // Now we can choose the database provider based on configuration - from appsettings or environment variables.
-            // Resulting in testability and easier local development.
-            var connectionString =
-                configuration.GetConnectionString("DefaultConnection");
-
-            var provider = configuration["Database:Provider"];
-
-            if (provider == "SqlServer")
-            {
-                options.UseSqlServer(connectionString);
-            }
-            else
-            {
-                options.UseSqlite(connectionString);
-            }
+        {       
+                // As moved the database provider configuration to appsettings, we directly use SqlServer here.
+                // We removed sqlLite for simplicity and now only support SqlServer. Other I would have required to maintain two migration histories.
+                options.UseSqlServer(
+                configuration.GetConnectionString("DefaultConnection"));
+            
         });
 
         services.AddScoped<IQuoteRepository, QuoteRepository>();
