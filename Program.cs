@@ -156,46 +156,6 @@ app.MapHealthChecks("/health");
 // ---------
 // Removed the development-only API endpoints
 // ---------
-
-// mark comments on below code
-// This section defines development-only API endpoints for debugging purposes.
-if(app.Environment.IsDevelopment())
-{
-    app.MapGet("/api/debug/slow-quotes",
-    async (QuotesDbContext db, CancellationToken ct) =>
-    {
-        
-        var authors = await db.Quotes
-            .Select(q => q.Author)
-            .Distinct()
-            .OrderBy(a => a)
-            .Take(100)
-            .ToListAsync(ct);
-
-        // this query is corrected version of fetching quotes for the selected authors
-        var quotes = await db.Quotes
-            .AsNoTracking()
-            .Where(q => authors.Contains(q.Author))
-            .Select(q => new
-            {
-                q.Id,
-                q.Author,
-                q.Text,
-                q.OwnerId,
-                q.OwnerIssuer
-            })
-            .ToListAsync(ct);
-
-        var groupedQuotes = quotes.ToLookup(q => q.Author);
-        var result = authors.Select(author => new
-        {
-            Author = author,
-            Quotes = groupedQuotes[author]
-        });
-
-        return Results.Ok(result);
-    });
-}
 // Start the application
 app.Run();
 
