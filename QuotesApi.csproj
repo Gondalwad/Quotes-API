@@ -33,13 +33,6 @@
   </ItemGroup>
 
     <ItemGroup>
-      <Compile Remove="QuotesApi.Tests/**" />
-      <Content Remove="QuotesApi.Tests/**" />
-      <EmbeddedResource Remove="QuotesApi.Tests/**" />
-      <None Remove="QuotesApi.Tests/**" />
-    </ItemGroup>
-
-    <ItemGroup>
       <Compile Remove="Quotes.Tests.Unit/**" />
       <Content Remove="Quotes.Tests.Unit/**" />
       <EmbeddedResource Remove="Quotes.Tests.Unit/**" />

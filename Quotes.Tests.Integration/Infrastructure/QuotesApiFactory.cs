@@ -23,7 +23,7 @@ namespace Quotes.Tests.Integration.Infrastructure;
 ///   2. IClock          -> FakeClock
 /// Everything else (auth, policies, middleware, endpoints) is the
 /// production pipeline. Program.cs runs MigrateAsync on startup, which
-/// creates the database and applies the SQL Server migrations.
+/// creates the database and applies the app's SQL Server migrations.
 /// </summary>
 public sealed class QuotesApiFactory : WebApplicationFactory<Program>
 {
@@ -61,12 +61,14 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
 
         builder.ConfigureTestServices(services =>
         {
-            // Replace the app's SQLite registration with SQL Server,
-            // using the connection string from the Testcontainers container.
+            // Replace the app's database registration so it can only ever
+            // point at this test's Testcontainers database, whatever
+            // connection string the environment or config might supply.
+            // Migrations come from the app's own assembly (Migrations/).
             services.RemoveAll<DbContextOptions<QuotesDbContext>>();
             services.RemoveAll<IDbContextOptionsConfiguration<QuotesDbContext>>();
             services.AddDbContext<QuotesDbContext>(options =>
-                SqlServerOptions.Apply(options, _connectionString));
+                options.UseSqlServer(_connectionString));
 
             services.RemoveAll<IClock>();
             services.AddSingleton<IClock>(Clock);

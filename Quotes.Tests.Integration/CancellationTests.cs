@@ -1,3 +1,8 @@
+namespace Quotes.Tests.Integration;
+
+/// <summary>
+/// Moved from the legacy QuotesApi.Tests project. Needs no database.
+/// </summary>
 public class CancellationTests
 {
     [Fact]

@@ -111,13 +111,27 @@ public class AuthEndpointsTests : IntegrationTestBase
     public async Task Refresh_ReusedToken_Returns401AndRevokesWholeFamily()
     {
         await SeedUserAsync(Email, Password);
-        var (_, original) = await LoginAsync();
 
-        var rotated = (await ReadJsonAsync(await RefreshAsync(original)))
-            .GetProperty("refresh_token").GetString()!;
+        // Login must succeed with exactly 200 OK and return a refresh token
+        // (assertions carried over from the legacy QuotesApi.Tests suite).
+        var login = await Client.PostAsJsonAsync(
+            "/api/auth/login", new { email = Email, password = Password });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
 
-        var replay = await RefreshAsync(original);
-        var afterReplay = await RefreshAsync(rotated);
+        var original = (await ReadJsonAsync(login))
+            .GetProperty("refresh_token").GetString();
+        Assert.False(string.IsNullOrEmpty(original));
+
+        var rotation = await RefreshAsync(original!);
+        Assert.Equal(HttpStatusCode.OK, rotation.StatusCode);
+
+        var rotated = (await ReadJsonAsync(rotation))
+            .GetProperty("refresh_token").GetString();
+        Assert.False(string.IsNullOrEmpty(rotated));
+        Assert.NotEqual(original, rotated);
+
+        var replay = await RefreshAsync(original!);
+        var afterReplay = await RefreshAsync(rotated!);
 
         Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, afterReplay.StatusCode);

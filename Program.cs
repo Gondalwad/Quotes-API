@@ -132,9 +132,10 @@ await using (var scope = app.Services.CreateAsyncScope())
     var dbContext = scope.ServiceProvider
         .GetRequiredService<QuotesDbContext>();
 
-    // Apply SQLite migrations at startup.
-    // Azure SQL uses an existing, externally managed schema.
-    // SQL Server-specific EF Core migrations are not configured yet.
+    // Apply EF Core SQL Server migrations only in the "Testing"
+    // environment (isolated Testcontainers databases).
+    // Azure SQL uses an existing, externally managed schema and is
+    // never migrated from here.
     if (app.Environment.IsEnvironment("Testing"))
     {
         await dbContext.Database.MigrateAsync();
