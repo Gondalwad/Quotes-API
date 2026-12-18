@@ -33,6 +33,8 @@ builder.Logging.ClearProviders();
 // Register services
 builder.Services.AddInfrastructure(builder.Configuration);
 
+// Register HTTP resilience policies for external API calls
+builder.Services.AddHttpResilience();
 /*Configures OpenTelemetry distributed tracing to collect application, 
   database, and HTTP telemetry and export traces via OTLP to an observability backend.*/
 var connectionString =
@@ -141,6 +143,12 @@ app.MapCollectionEndpoints();
 
 // for health checks
 app.MapHealthChecks("/health");
+
+// ---------
+// Removed the development-only API endpoints
+// ---------
+
+// Start the application
 app.Run();
 
 // Partial class for integration testing purposes
