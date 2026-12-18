@@ -144,42 +144,11 @@ app.MapCollectionEndpoints();
 // for health checks
 app.MapHealthChecks("/health");
 
-// development only api endpoints 
-if (app.Environment.IsDevelopment())
-{
-    int attempts = 0;
+// ---------
+// Removed the development-only API endpoints
+// ---------
 
-    app.MapGet("/api/debug/unreliable", () =>
-    {
-        int attempt = Interlocked.Increment(ref attempts);
-
-        if (attempt % 3 != 0)
-        {
-            return Results.StatusCode(503);
-        }
-
-        return Results.Ok(new
-        {
-            message = "External service recovered",
-            attempt
-        });
-    });
-
-    app.MapGet("/api/debug/resilience",
-        async (IHttpClientFactory factory, CancellationToken ct) =>
-    {
-        var client = factory.CreateClient("external-api");
-
-        var response = await client.GetAsync(
-            "http://localhost:5000/api/debug/unreliable", ct);
-
-        return Results.Content(
-            await response.Content.ReadAsStringAsync(ct),
-            "application/json",
-            statusCode: (int)response.StatusCode);
-    });
-}
-
+// Start the application
 app.Run();
 
 // Partial class for integration testing purposes
