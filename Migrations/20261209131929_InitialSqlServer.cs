@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
-namespace Quotes.Tests.Integration.SqlServerMigrations
+namespace QuotesApi.Migrations
 {
     /// <inheritdoc />
     public partial class InitialSqlServer : Migration

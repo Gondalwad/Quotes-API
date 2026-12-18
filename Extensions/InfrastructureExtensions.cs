@@ -19,8 +19,13 @@ public static class InfrastructureExtensions
         IConfiguration configuration)
     {
         services.AddDbContext<QuotesDbContext>(options =>
-            options.UseSqlite(
-                configuration.GetConnectionString("DefaultConnection")));
+        {       
+                // As moved the database provider configuration to appsettings, we directly use SqlServer here.
+                // We removed sqlLite for simplicity and now only support SqlServer. Other I would have required to maintain two migration histories.
+                options.UseSqlServer(
+                configuration.GetConnectionString("DefaultConnection"));
+            
+        });
 
         services.AddScoped<IQuoteRepository, QuoteRepository>();
         services.AddScoped<ICollectionRepository, CollectionRepository>();

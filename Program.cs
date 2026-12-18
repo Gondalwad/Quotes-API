@@ -12,6 +12,8 @@ using OpenTelemetry.Trace;
 using OpenTelemetry.Exporter;
 using Azure.Identity;
 using Azure.Monitor.OpenTelemetry.AspNetCore;
+using Microsoft.Data.SqlClient;
+using System.Data;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -130,7 +132,14 @@ await using (var scope = app.Services.CreateAsyncScope())
     var dbContext = scope.ServiceProvider
         .GetRequiredService<QuotesDbContext>();
 
-    await dbContext.Database.MigrateAsync();
+    // Apply EF Core SQL Server migrations only in the "Testing"
+    // environment (isolated Testcontainers databases).
+    // Azure SQL uses an existing, externally managed schema and is
+    // never migrated from here.
+    if (app.Environment.IsEnvironment("Testing"))
+    {
+        await dbContext.Database.MigrateAsync();
+    }
 }
 
 app.UseAuthentication();
@@ -147,7 +156,6 @@ app.MapHealthChecks("/health");
 // ---------
 // Removed the development-only API endpoints
 // ---------
-
 // Start the application
 app.Run();
 

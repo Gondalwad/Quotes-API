@@ -39,6 +39,48 @@ public class DatabaseTests : IntegrationTestBase
     }
 
     [Fact]
+    public async Task Startup_ConnectsToIsolatedContainerDatabase_NeverAzureSql()
+    {
+        var (dataSource, database) = await WithDbAsync(db =>
+        {
+            var conn = db.Database.GetDbConnection();
+            return Task.FromResult((conn.DataSource, conn.Database));
+        });
+
+        // Every test gets its own database created by SqlServerContainerFixture.
+        Assert.StartsWith("quotes_", database);
+        Assert.DoesNotContain(".database.windows.net", dataSource,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Model_MatchesMigrationSnapshot()
+    {
+        var hasPendingChanges = await WithDbAsync(db =>
+            Task.FromResult(db.Database.HasPendingModelChanges()));
+
+        Assert.False(hasPendingChanges);
+    }
+
+    [Fact]
+    public async Task Schema_QuoteAuthor_IsNvarchar100WithNonclusteredIndex()
+    {
+        var (authorBytes, indexType) = await WithDbAsync(async db => (
+            // COL_LENGTH is in bytes: nvarchar(100) = 200 bytes.
+            await db.Database.SqlQueryRaw<short?>(
+                "SELECT COL_LENGTH('dbo.Quotes', 'Author') AS [Value]")
+                .SingleAsync(),
+            await db.Database.SqlQueryRaw<string>(
+                "SELECT type_desc AS [Value] FROM sys.indexes " +
+                "WHERE object_id = OBJECT_ID('dbo.Quotes') " +
+                "AND name = 'IX_Quotes_Author'")
+                .SingleAsync()));
+
+        Assert.Equal((short)200, authorBytes);
+        Assert.Equal("NONCLUSTERED", indexType);
+    }
+
+    [Fact]
     public async Task EachTest_StartsWithAnEmptyDatabase()
     {
         // Other tests in this assembly create users and quotes. If any state
