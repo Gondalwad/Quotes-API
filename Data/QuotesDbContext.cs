@@ -17,6 +17,10 @@ public class QuotesDbContext : DbContext
 
      public DbSet<Collection> Collections => Set<Collection>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+
+    // Binary, case- and accent-sensitive collation for collection owner columns.
+    public const string OwnerCollation = "Latin1_General_100_BIN2";
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -28,6 +32,17 @@ public class QuotesDbContext : DbContext
             entity.Property(c => c.Name)
                 .IsRequired()
                 .HasMaxLength(80);
+
+            // Subject and issuer identifiers are case-sensitive. The
+            // database default collation (*_CI_AS) would treat "abc" and
+            // "ABC" as the same owner, so compare them as binary instead.
+            // OwnerIssuer is nullable: legacy rows have no known issuer.
+            entity.Property(c => c.OwnerId)
+                .IsRequired()
+                .UseCollation(OwnerCollation);
+
+            entity.Property(c => c.OwnerIssuer)
+                .UseCollation(OwnerCollation);
 
             entity.OwnsMany(c => c.Items, item =>
             {

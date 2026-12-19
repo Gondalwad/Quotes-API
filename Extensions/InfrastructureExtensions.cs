@@ -10,6 +10,8 @@ using Microsoft.AspNetCore.Authorization;
 using QuotesApi.Authorization;
 using Microsoft.Extensions.Options;
 using QuotesApi.Options;
+using QuotesApi.Features.Collections.Commands;
+using QuotesApi.Features.Collections.Queries;
 namespace QuotesApi.Extensions;
 
 public static class InfrastructureExtensions
@@ -29,6 +31,16 @@ public static class InfrastructureExtensions
 
         services.AddScoped<IQuoteRepository, QuoteRepository>();
         services.AddScoped<ICollectionRepository, CollectionRepository>();
+
+        // Collections (CQRS-lite): scoped, like the repositories and
+        // DbContext they depend on.
+        services.AddScoped<CreateCollectionHandler>();
+        services.AddScoped<AddCollectionItemHandler>();
+        services.AddScoped<RemoveCollectionItemHandler>();
+        services.AddScoped<DeleteCollectionHandler>();
+        services.AddScoped<GetMyCollectionsHandler>();
+        services.AddScoped<GetCollectionDetailsHandler>();
+
         services.AddSingleton<IClock, SystemClock>(); // added singledton for IClock and SystemClock
         services.AddScoped<TokenService>();
         services.AddScoped<RefreshTokenValidator>();

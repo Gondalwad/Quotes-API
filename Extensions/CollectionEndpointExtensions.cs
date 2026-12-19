@@ -1,16 +1,26 @@
 using System.Security.Claims;
-using QuotesApi.Models;
-using QuotesApi.Repositories;
+using QuotesApi.Features.Collections;
+using QuotesApi.Features.Collections.Commands;
+using QuotesApi.Features.Collections.Queries;
 
 namespace QuotesApi.Extensions;
 
+// Endpoints only deal with HTTP: read the request and the authenticated
+// identity, build a command or query, call its handler and turn the
+// result into a response. Rules live in the handlers and the aggregate.
 public static class CollectionEndpointExtensions
 {
     public static WebApplication MapCollectionEndpoints(
         this WebApplication app)
     {
         var group = app.MapGroup("/api/collections").RequireAuthorization("can-edit-collections");
-        
+
+        // Queries (read side)
+        group.MapGet("/", GetMyCollections);
+
+        group.MapGet("/{id:int}", GetCollectionDetails);
+
+        // Commands (write side)
         group.MapPost("/", CreateCollection);
 
         group.MapPost("/{id:int}/items", AddItem);
@@ -22,134 +32,150 @@ public static class CollectionEndpointExtensions
         return app;
     }
 
-    private static async Task<IResult> CreateCollection(
-        CreateCollectionRequest request,
-        ICollectionRepository repository,
-        IClock clock,
-        CancellationToken cancellationToken) // This is where cancellation token is passed by HttpContext atthe moment the HTTP request is made
+    // GET /api/collections: only the caller's collections.
+    private static async Task<IResult> GetMyCollections(
+        ClaimsPrincipal user,
+        GetMyCollectionsHandler handler,
+        CancellationToken cancellationToken)
     {
-        Collection collection;
+        var owner = CollectionOwner.FromPrincipal(user);
+        if (owner is null)
+            return Results.Forbid();
 
-        try
-        {
-            collection = new Collection(
-                request.Name, request.OwnerId);
-        }
-        catch (ArgumentException ex)
-        {
-            return Results.ValidationProblem(
-                new Dictionary<string, string[]>
-                {
-                    ["name"] = new[] { ex.Message }
-                });
-        }
+        var collections = await handler.HandleAsync(
+            new GetMyCollectionsQuery(owner), cancellationToken);
 
-        await repository.AddAsync(
-            collection, cancellationToken);
-
-        return Results.Created(
-            $"/api/collections/{collection.Id}",
-            collection);
+        return Results.Ok(collections);
     }
 
+    // GET /api/collections/{id}: only the owner can read a collection.
+    private static async Task<IResult> GetCollectionDetails(
+        int id,
+        ClaimsPrincipal user,
+        GetCollectionDetailsHandler handler,
+        CancellationToken cancellationToken)
+    {
+        var owner = CollectionOwner.FromPrincipal(user);
+        if (owner is null)
+            return Results.Forbid();
+
+        var result = await handler.HandleAsync(
+            new GetCollectionDetailsQuery(id, owner), cancellationToken);
+
+        return result.Status switch
+        {
+            CollectionQueryStatus.Found => Results.Ok(result.Collection),
+            CollectionQueryStatus.Forbidden => Results.Forbid(),
+            _ => Results.NotFound(CollectionCommandResult.CollectionNotFound)
+        };
+    }
+
+    // POST /api/collections: the owner is the authenticated user.
+    private static async Task<IResult> CreateCollection(
+        CreateCollectionRequest request,
+        ClaimsPrincipal user,
+        CreateCollectionHandler handler,
+        CancellationToken cancellationToken) // This is where cancellation token is passed by HttpContext atthe moment the HTTP request is made
+    {
+        var owner = CollectionOwner.FromPrincipal(user);
+        if (owner is null)
+            return Results.Forbid();
+
+        var result = await handler.HandleAsync(
+            new CreateCollectionCommand(request.Name, owner), cancellationToken);
+
+        if (result.Status == CollectionCommandStatus.Success)
+        {
+            return Results.Created(
+                $"/api/collections/{result.Collection!.Id}",
+                result.Collection);
+        }
+
+        return ToErrorResult(result);
+    }
+
+    // POST /api/collections/{id}/items: only the owner can add items.
     private static async Task<IResult> AddItem(
         int id,
         AddCollectionItemRequest request,
-        ICollectionRepository repository,
-        IQuoteRepository quoteRepository,
+        ClaimsPrincipal user,
+        AddCollectionItemHandler handler,
         CancellationToken cancellationToken) // This is where cancellation token is passed by HttpContext at the moment the HTTP request is made
     {
-        var collection = await repository.GetByIdAsync(
-            id, cancellationToken);
+        var owner = CollectionOwner.FromPrincipal(user);
+        if (owner is null)
+            return Results.Forbid();
 
-        if (collection == null)
-        {
-            return Results.NotFound("Collection not found.");
-        }
+        var result = await handler.HandleAsync(
+            new AddCollectionItemCommand(id, request.QuoteId, owner),
+            cancellationToken);
 
-        var quote = await quoteRepository.GetByIdAsync(
-            request.QuoteId, cancellationToken);
-
-        if (quote == null)
-        {
-            return Results.NotFound("Quote not found.");
-        }
-
-        try
-        {
-            collection.AddItem(request.QuoteId, new SystemClock());
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Results.Conflict(new { message = ex.Message });
-        }
-
-        await repository.UpdateAsync(
-            collection, cancellationToken);
-
-        return Results.Ok(collection);
+        return result.Status == CollectionCommandStatus.Success
+            ? Results.Ok(result.Collection)
+            : ToErrorResult(result);
     }
 
+    // DELETE /api/collections/{id}/items/{quoteId}: only the owner can remove items.
     private static async Task<IResult> RemoveItem(
         int id,
         int quoteId,
-        ICollectionRepository repository,
-        CancellationToken cancellationToken) 
+        ClaimsPrincipal user,
+        RemoveCollectionItemHandler handler,
+        CancellationToken cancellationToken)
     {
-        var collection = await repository.GetByIdAsync(
-            id, cancellationToken);
+        var owner = CollectionOwner.FromPrincipal(user);
+        if (owner is null)
+            return Results.Forbid();
 
-        if (collection == null)
-        {
-            return Results.NotFound("Collection not found.");
-        }
+        var result = await handler.HandleAsync(
+            new RemoveCollectionItemCommand(id, quoteId, owner),
+            cancellationToken);
 
-        try
-        {
-            collection.RemoveItem(quoteId);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Results.NotFound(ex.Message);
-        }
-
-        await repository.UpdateAsync(
-            collection, cancellationToken);
-
-        return Results.NoContent();
+        return result.Status == CollectionCommandStatus.Success
+            ? Results.NoContent()
+            : ToErrorResult(result);
     }
 
     // DELETE /api/collections/{id}: only the owner can delete a collection.
     private static async Task<IResult> DeleteCollection(
         int id,
-        ICollectionRepository repository,
         ClaimsPrincipal user,
+        DeleteCollectionHandler handler,
         CancellationToken cancellationToken)
     {
-        var collection = await repository.GetByIdAsync(
-            id, cancellationToken);
-
-        if (collection == null)
-        {
-            return Results.NotFound("Collection not found.");
-        }
-
-        var userId = user.FindFirst("sub")?.Value;
-
-        if (string.IsNullOrWhiteSpace(userId) ||
-            collection.OwnerId != userId)
-        {
+        var owner = CollectionOwner.FromPrincipal(user);
+        if (owner is null)
             return Results.Forbid();
-        }
 
-        await repository.DeleteAsync(
-            collection, cancellationToken);
+        var result = await handler.HandleAsync(
+            new DeleteCollectionCommand(id, owner), cancellationToken);
 
-        return Results.NoContent();
+        return result.Status == CollectionCommandStatus.Success
+            ? Results.NoContent()
+            : ToErrorResult(result);
     }
+
+    // One place for the error conventions of every collection endpoint:
+    // 400 invalid input, 404 missing, 403 not the owner, 409 rule broken.
+    private static IResult ToErrorResult(CollectionCommandResult result) =>
+        result.Status switch
+        {
+            CollectionCommandStatus.Invalid => Results.ValidationProblem(
+                new Dictionary<string, string[]>
+                {
+                    ["name"] = new[] { result.Error! }
+                }),
+            CollectionCommandStatus.NotFound => Results.NotFound(result.Error),
+            CollectionCommandStatus.Forbidden => Results.Forbid(),
+            CollectionCommandStatus.Conflict => Results.Conflict(
+                new { message = result.Error }),
+            _ => throw new InvalidOperationException(
+                $"Unexpected collection command status {result.Status}.")
+        };
 }
 
-public record CreateCollectionRequest(
-    string Name, string OwnerId);
+// The client only supplies the name. Ownership comes from the token;
+// any "ownerId" sent in the body is ignored.
+public record CreateCollectionRequest(string Name);
 
 public record AddCollectionItemRequest(int QuoteId);
