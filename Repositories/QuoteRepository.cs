@@ -1,4 +1,6 @@
 
+using Dapper;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using QuotesApi.Data;
 using QuotesApi.Models;
@@ -18,17 +20,48 @@ public class QuoteRepository : IQuoteRepository
         _logger = logger;
     }
 
+    // Handwritten equivalent of the SQL EF Core generated for the original
+    // AsNoTracking().OrderBy(Id).Skip().Take() query: same columns, same
+    // ordering, same OFFSET/FETCH paging. Values are always parameters.
+    public const string GetAllSql = """
+        SELECT [q].[Id], [q].[Author], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]
+        FROM [Quotes] AS [q]
+        ORDER BY [q].[Id]
+        OFFSET @Offset ROWS FETCH NEXT @Size ROWS ONLY
+        """;
+
+    // Read with Dapper. Every other operation in this repository still
+    // uses EF Core. page and size are validated by the endpoint
+    // (PaginationValidator) before this is called.
     public async Task<List<Quote>> GetAllAsync(
         int page,
         int size,
         CancellationToken cancellationToken) // cancellation token for async operations
     {
-        return await _context.Quotes
-            .AsNoTracking()
-            .OrderBy(q => q.Id)
-            .Skip((page - 1) * size)
-            .Take(size)
-            .ToListAsync(cancellationToken);
+        // The same connection string the DbContext was configured with
+        // (ConnectionStrings:DefaultConnection), so Dapper and EF Core
+        // always read the same database.
+        var connectionString = _context.Database.GetConnectionString()
+            ?? throw new InvalidOperationException(
+                "The database connection string is not configured.");
+
+        var command = new CommandDefinition(
+            GetAllSql,
+            new
+            {
+                Offset = (page - 1) * size,
+                Size = size
+            },
+            cancellationToken: cancellationToken);
+
+        // A pooled connection for this call only; disposing it returns it
+        // to the pool, whether the query succeeds or throws.
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        var quotes = await connection.QueryAsync<Quote>(command);
+
+        return quotes.AsList();
     }
 
     public async Task<Quote?> GetByIdAsync(

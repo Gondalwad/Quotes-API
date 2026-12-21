@@ -19,15 +19,29 @@ public class Collection
             _name = value;
         }
     }
-    public string OwnerId { get; set; }
+
+    // Ownership is set once, from the authenticated user's validated
+    // "sub" and "iss" claims, and can't be changed afterwards.
+    public string OwnerId { get; private set; } = string.Empty;
+
+    // Null only for legacy collections created before the issuer was
+    // stored. Their owner can't be established, so IsOwnedBy is always
+    // false for them.
+    public string? OwnerIssuer { get; private set; }
 
     private readonly List<CollectionItem> _items = new();
 
     public IReadOnlyList<CollectionItem> Items =>
         _items.AsReadOnly();
 
-    // constructor for EF Core
-    public Collection(string name, string ownerId)
+    // constructor for EF Core: it sets the mapped properties itself, so
+    // legacy rows (no issuer) can still be loaded and then rejected by
+    // IsOwnedBy instead of failing the owner validation below.
+    private Collection()
+    {
+    }
+
+    public Collection(string name, string ownerId, string ownerIssuer)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -42,11 +56,31 @@ public class Collection
                 "Name must be between 3 and 80 characters.");
         }
 
+        if (string.IsNullOrWhiteSpace(ownerId))
+        {
+            throw new ArgumentException(
+                "Owner ID is required.", nameof(ownerId));
+        }
+
+        if (string.IsNullOrWhiteSpace(ownerIssuer))
+        {
+            throw new ArgumentException(
+                "Owner issuer is required.", nameof(ownerIssuer));
+        }
+
         Name = name;
         OwnerId = ownerId;
+        OwnerIssuer = ownerIssuer;
     }
 
-    // 
+    // Exact (ordinal, case-sensitive) match on both subject and issuer:
+    // the same "sub" from a different issuer is a different user.
+    public bool IsOwnedBy(string ownerId, string ownerIssuer) =>
+        OwnerIssuer is not null &&
+        string.Equals(OwnerId, ownerId, StringComparison.Ordinal) &&
+        string.Equals(OwnerIssuer, ownerIssuer, StringComparison.Ordinal);
+
+    //
     public void AddItem(int quoteId, IClock clock)
     {
         if (_items.Count >= 50)

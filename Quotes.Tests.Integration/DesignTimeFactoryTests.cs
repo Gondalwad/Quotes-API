@@ -24,7 +24,8 @@ public class DesignTimeFactoryTests
             new[]
             {
                 "20261209131929_InitialSqlServer",
-                "20261218113803_AddAuthorIndexAndMaxLength"
+                "20261218113803_AddAuthorIndexAndMaxLength",
+                "20261219064232_AddCollectionOwnerIssuer"
             },
             db.Database.GetMigrations());
         Assert.False(db.Database.HasPendingModelChanges());
@@ -46,5 +47,24 @@ public class DesignTimeFactoryTests
         Assert.Equal(100, author.GetMaxLength());
         // Not marked clustered: SQL Server creates it as NONCLUSTERED.
         Assert.NotEqual(true, index.IsClustered());
+    }
+
+    [Fact]
+    public void Model_CollectionOwnerColumns_AreCaseSensitiveAndIssuerIsNullable()
+    {
+        using var db = new QuotesDbContextDesignTimeFactory()
+            .CreateDbContext([]);
+
+        // Collation is a design-time facet, like IsClustered above.
+        var model = db.GetService<IDesignTimeModel>().Model;
+        var collection = model.FindEntityType(typeof(Collection))!;
+        var ownerId = collection.FindProperty(nameof(Collection.OwnerId))!;
+        var ownerIssuer = collection.FindProperty(nameof(Collection.OwnerIssuer))!;
+
+        Assert.Equal(QuotesDbContext.OwnerCollation, ownerId.GetCollation());
+        Assert.Equal(QuotesDbContext.OwnerCollation, ownerIssuer.GetCollation());
+        Assert.False(ownerId.IsNullable);
+        // Legacy collections have no known issuer: nothing is backfilled.
+        Assert.True(ownerIssuer.IsNullable);
     }
 }

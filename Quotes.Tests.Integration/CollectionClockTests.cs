@@ -14,7 +14,7 @@ public class CollectionClockTests
         var clock = new FakeClock();
         clock.Set(new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.Zero));
 
-        var collection = new Collection("My Quotes", "user1");
+        var collection = new Collection("My Quotes", "user1", "issuer1");
 
         // Act
         collection.AddItem(1, clock);
