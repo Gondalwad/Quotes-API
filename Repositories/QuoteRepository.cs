@@ -24,7 +24,7 @@ public class QuoteRepository : IQuoteRepository
     // AsNoTracking().OrderBy(Id).Skip().Take() query: same columns, same
     // ordering, same OFFSET/FETCH paging. Values are always parameters.
     public const string GetAllSql = """
-        SELECT [q].[Id], [q].[Author], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]
+        SELECT [q].[Id], [q].[Author], [q].[CreatedAt], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]
         FROM [Quotes] AS [q]
         ORDER BY [q].[Id]
         OFFSET @Offset ROWS FETCH NEXT @Size ROWS ONLY

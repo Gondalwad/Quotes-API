@@ -89,5 +89,17 @@ public class QuotesDbContext : DbContext
 
         modelBuilder.Entity<Quote>()
             .HasIndex(q => q.Author);
+
+        // CreatedAt datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), matching
+        // the column added to the database. EF Core leaves it out of the
+        // INSERT so the database sets it, then reads the value back.
+        // Property access mode makes EF Core use the setter, which marks
+        // the value as UTC (EF Core would otherwise write the backing
+        // field directly).
+        modelBuilder.Entity<Quote>()
+            .Property(q => q.CreatedAt)
+            .HasColumnType("datetime2")
+            .HasDefaultValueSql("SYSUTCDATETIME()")
+            .UsePropertyAccessMode(PropertyAccessMode.Property);
     }
 }
