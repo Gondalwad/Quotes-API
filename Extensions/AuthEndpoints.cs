@@ -5,6 +5,7 @@ using QuotesApi.Models;
 using QuotesApi.Services;
 using Microsoft.EntityFrameworkCore;
 using QuotesApi.Observability;
+using System.Text.RegularExpressions;
 namespace QuotesApi.Extensions;
 
 public static class AuthEndpointExtensions
@@ -20,9 +21,84 @@ public static class AuthEndpointExtensions
 
         group.MapPost("/logout", Logout).AllowAnonymous();
 
+        group.MapPost("/register", RegisterUser).AllowAnonymous();
         return app;
     }
 
+    // Endpoint for registering a new user
+    // Validates the request body, checks for existing users, and creates a new user if valid.
+    private static async Task<IResult> RegisterUser(
+        RegisterUserRequest request,
+        QuotesDbContext context,
+        CancellationToken cancellationToken)
+    {
+        // check if request body is provided
+        if (request == null)
+        {
+            return Results.BadRequest(
+                "Request body is required.");
+        }
+
+        // validate request body
+        if (string.IsNullOrWhiteSpace(request.Email) ||
+            string.IsNullOrWhiteSpace(request.Password))
+        {
+            return Results.BadRequest(
+                "Email and password are required.");
+        }
+
+        // validate email format and password strength
+        if (!IsValidEmail(request.Email))
+        {
+            return Results.BadRequest(
+                "Invalid email format.");
+        }
+
+        if (!IsValidPassword(request.Password))
+        {
+            return Results.BadRequest(
+                "Password must be at least 8 characters long.");
+        }
+
+        // check if a user with the same email already exists
+        bool emailTaken = await context.Users.AnyAsync(
+            u => u.Email == request.Email,
+            cancellationToken);
+
+        if (emailTaken)
+        {
+            return Results.Conflict(
+                "A user with this email already exists.");
+        }
+
+        // create new user
+        var user = new User
+        {
+            Email = request.Email,
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password)
+        };
+
+        // save the new user to the database
+        context.Users.Add(user);
+        // attempt to save the new user to the database
+        try
+        {
+            await context.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (IsUniqueKeyViolation(ex))
+        {
+            return Results.Conflict(
+                "A user with this email already exists.");
+        }
+
+        // return the new user's id and email .
+        return Results.Created(
+            (string?)null,
+            new { id = user.Id, email = user.Email });
+    }
+
+    // Endpoint for user login
+    // Validates the request body, checks user credentials, and returns access and refresh tokens if valid.
     private static async Task<IResult> Login(
         LoginRequest request,
         QuotesDbContext context,
@@ -54,12 +130,13 @@ public static class AuthEndpointExtensions
             return Results.Unauthorized();
         }
 
+        // generate access and refresh tokens for the user
         string accessToken =
             tokenService.GenerateAccessToken(user);
-
+        // generate a raw refresh token
         string rawRefreshToken =
             tokenService.GenerateRefreshToken();
-
+        // create a refresh token entity and save it to the database
         var refreshToken = tokenService.CreateRefreshToken(
             user.Id,
             rawRefreshToken,
@@ -244,8 +321,36 @@ public static class AuthEndpointExtensions
 
         return Results.NoContent();
     }
+
+    // Users.Email is nvarchar(450); 254 is the practical maximum length of
+    // an email address. Checking the length first also keeps the regex
+    // from running on very long input.
+    private const int MaxEmailLength = 254;
+
+    private static bool IsValidEmail(string email)
+    {
+        return !string.IsNullOrWhiteSpace(email) &&
+               email.Length <= MaxEmailLength &&
+               Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$");
+    }
+
+    // 2601: duplicate key in a unique index; 2627: unique constraint.
+    private static bool IsUniqueKeyViolation(DbUpdateException ex) =>
+        ex.InnerException is Microsoft.Data.SqlClient.SqlException
+        {
+            Number: 2601 or 2627
+        };
+
+    private static bool IsValidPassword(string password)
+    {
+        return !string.IsNullOrWhiteSpace(password) &&
+               password.Length >= 8;
+    }
 }
 
 public record LoginRequest(string Email, string Password);
+
+// Validated by RegisterUser: email format and length, password length.
+public record RegisterUserRequest(string Email, string Password);
 
 public record RefreshRequest(string RefreshToken);
