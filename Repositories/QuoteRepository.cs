@@ -24,10 +24,16 @@ public class QuoteRepository : IQuoteRepository
     // AsNoTracking().OrderBy(Id).Skip().Take() query: same columns, same
     // ordering, same OFFSET/FETCH paging. Values are always parameters.
     public const string GetAllSql = """
-        SELECT [q].[Id], [q].[Author], [q].[CreatedAt], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]
-        FROM [Quotes] AS [q]
-        ORDER BY [q].[Id]
-        OFFSET @Offset ROWS FETCH NEXT @Size ROWS ONLY
+            SELECT Id, Author, OwnerId, OwnerIssuer, Text
+            FROM Quotes
+            WHERE (
+                @Search IS NULL
+                OR Author LIKE '%' + @Search + '%'
+                OR Text LIKE '%' + @Search + '%'
+            )
+            ORDER BY Id
+            OFFSET @Offset ROWS
+            FETCH NEXT @Size ROWS ONLY;
         """;
 
     // Read with Dapper. Every other operation in this repository still
@@ -36,6 +42,7 @@ public class QuoteRepository : IQuoteRepository
     public async Task<List<Quote>> GetAllAsync(
         int page,
         int size,
+        string? search,
         CancellationToken cancellationToken) // cancellation token for async operations
     {
         // The same connection string the DbContext was configured with
@@ -50,7 +57,8 @@ public class QuoteRepository : IQuoteRepository
             new
             {
                 Offset = (page - 1) * size,
-                Size = size
+                Size = size,
+                Search = search
             },
             cancellationToken: cancellationToken);
 

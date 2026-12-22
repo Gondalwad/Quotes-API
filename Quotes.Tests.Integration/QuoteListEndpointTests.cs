@@ -242,7 +242,7 @@ public class QuoteListEndpointTests : IntegrationTestBase
         var repository = scope.ServiceProvider.GetRequiredService<IQuoteRepository>();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => repository.GetAllAsync(1, 10, cancelled.Token));
+            () => repository.GetAllAsync(1, 10, search: null, cancelled.Token));
     }
 
     [Fact]
@@ -255,7 +255,7 @@ public class QuoteListEndpointTests : IntegrationTestBase
             Quote.Create("Grace Hopper", "It's easier to ask forgiveness.", "1", QuotesApiFactory.Issuer),
             CancellationToken.None);
 
-        var quotes = await repository.GetAllAsync(1, 10, CancellationToken.None);
+        var quotes = await repository.GetAllAsync(1, 10, search: null, CancellationToken.None);
 
         var quote = Assert.Single(quotes);
         Assert.Equal(created.Id, quote.Id);

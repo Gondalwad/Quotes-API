@@ -31,7 +31,8 @@ public static class QuoteEndpointExtensions
         IQuoteRepository repository,
         CancellationToken cancellationToken,
         int page = 1,
-        int size = 10)
+        int size = 10,
+        string? search = null)
     {
         var errors = PaginationValidator.Validate(page, size);
 
@@ -41,7 +42,7 @@ public static class QuoteEndpointExtensions
             return Results.ValidationProblem(errors);
 
         var quotes = await repository.GetAllAsync(
-            page, size, cancellationToken);
+            page, size, search, cancellationToken);
 
         return Results.Ok(quotes);
     }
