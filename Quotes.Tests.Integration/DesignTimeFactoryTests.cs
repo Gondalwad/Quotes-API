@@ -25,7 +25,8 @@ public class DesignTimeFactoryTests
             {
                 "20261209131929_InitialSqlServer",
                 "20261218113803_AddAuthorIndexAndMaxLength",
-                "20261219064232_AddCollectionOwnerIssuer"
+                "20261219064232_AddCollectionOwnerIssuer",
+                "20261222124650_AddQuoteCreatedAt"
             },
             db.Database.GetMigrations());
         Assert.False(db.Database.HasPendingModelChanges());

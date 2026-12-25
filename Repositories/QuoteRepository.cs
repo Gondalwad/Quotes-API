@@ -20,15 +20,36 @@ public class QuoteRepository : IQuoteRepository
         _logger = logger;
     }
 
-    // Handwritten equivalent of the SQL EF Core generated for the original
-    // AsNoTracking().OrderBy(Id).Skip().Take() query: same columns, same
-    // ordering, same OFFSET/FETCH paging. Values are always parameters.
+    // Same columns, ordering and OFFSET/FETCH paging as the SQL EF Core
+    // generated for the original query, plus an optional search on Author
+    // or Text. @Pattern is NULL (no filter) or an escaped "%term%" pattern
+    // built by BuildSearchPattern. Values are always parameters.
     public const string GetAllSql = """
-        SELECT [q].[Id], [q].[Author], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]
+        SELECT [q].[Id], [q].[Author], [q].[CreatedAt], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]
         FROM [Quotes] AS [q]
+        WHERE @Pattern IS NULL
+           OR [q].[Author] LIKE @Pattern ESCAPE '\'
+           OR [q].[Text] LIKE @Pattern ESCAPE '\'
         ORDER BY [q].[Id]
         OFFSET @Offset ROWS FETCH NEXT @Size ROWS ONLY
         """;
+
+    // A blank search means no filter. Otherwise the term is trimmed and
+    // LIKE's special characters (\ % _ [) are escaped so they match
+    // literally: "100%" must not match "1000", and "%" must not match all.
+    private static string? BuildSearchPattern(string? search)
+    {
+        if (string.IsNullOrWhiteSpace(search))
+            return null;
+
+        var escaped = search.Trim()
+            .Replace(@"\", @"\\")
+            .Replace("%", @"\%")
+            .Replace("_", @"\_")
+            .Replace("[", @"\[");
+
+        return $"%{escaped}%";
+    }
 
     // Read with Dapper. Every other operation in this repository still
     // uses EF Core. page and size are validated by the endpoint
@@ -36,6 +57,7 @@ public class QuoteRepository : IQuoteRepository
     public async Task<List<Quote>> GetAllAsync(
         int page,
         int size,
+        string? search,
         CancellationToken cancellationToken) // cancellation token for async operations
     {
         // The same connection string the DbContext was configured with
@@ -50,7 +72,8 @@ public class QuoteRepository : IQuoteRepository
             new
             {
                 Offset = (page - 1) * size,
-                Size = size
+                Size = size,
+                Pattern = BuildSearchPattern(search)
             },
             cancellationToken: cancellationToken);
 

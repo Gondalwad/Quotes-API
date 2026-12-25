@@ -13,6 +13,18 @@ public class Quote
 
     public string? OwnerIssuer { get; set; }
 
+    private DateTime _createdAt;
+
+    // Set by the database (DEFAULT SYSUTCDATETIME()) when the row is
+    // inserted; the API never writes it. The column is datetime2 holding
+    // UTC, so the value is marked as UTC here: EF Core and Dapper both
+    // assign through this setter, and JSON then ends in "Z".
+    public DateTime CreatedAt
+    {
+        get => _createdAt;
+        set => _createdAt = DateTime.SpecifyKind(value, DateTimeKind.Utc);
+    }
+
     public static Quote Create(
     string? author,
     string? text,

@@ -35,7 +35,7 @@ public class QuoteListEndpointTests : IntegrationTestBase
             .Take(size);
 
     private static readonly string[] QuoteJsonProperties =
-        { "author", "id", "ownerId", "ownerIssuer", "text" };
+        { "author", "createdAt", "id", "ownerId", "ownerIssuer", "text" };
 
     /// <summary>
     /// Seeds <paramref name="count"/> quotes, deletes two so the ids have
@@ -83,6 +83,7 @@ public class QuoteListEndpointTests : IntegrationTestBase
             Assert.Equal(expected[i].Text, actual[i].Text);
             Assert.Equal(expected[i].OwnerId, actual[i].OwnerId);
             Assert.Equal(expected[i].OwnerIssuer, actual[i].OwnerIssuer);
+            Assert.Equal(expected[i].CreatedAt, actual[i].CreatedAt);
         }
     }
 
@@ -121,7 +122,7 @@ public class QuoteListEndpointTests : IntegrationTestBase
 
         foreach (var fragment in new[]
                  {
-                     "SELECT [q].[Id], [q].[Author], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]",
+                     "SELECT [q].[Id], [q].[Author], [q].[CreatedAt], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]",
                      "FROM [Quotes] AS [q]",
                      "ORDER BY [q].[Id]",
                      "ROWS FETCH NEXT"
@@ -241,7 +242,7 @@ public class QuoteListEndpointTests : IntegrationTestBase
         var repository = scope.ServiceProvider.GetRequiredService<IQuoteRepository>();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => repository.GetAllAsync(1, 10, cancelled.Token));
+            () => repository.GetAllAsync(1, 10, search: null, cancelled.Token));
     }
 
     [Fact]
@@ -254,7 +255,7 @@ public class QuoteListEndpointTests : IntegrationTestBase
             Quote.Create("Grace Hopper", "It's easier to ask forgiveness.", "1", QuotesApiFactory.Issuer),
             CancellationToken.None);
 
-        var quotes = await repository.GetAllAsync(1, 10, CancellationToken.None);
+        var quotes = await repository.GetAllAsync(1, 10, search: null, CancellationToken.None);
 
         var quote = Assert.Single(quotes);
         Assert.Equal(created.Id, quote.Id);
