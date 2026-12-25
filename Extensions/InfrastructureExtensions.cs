@@ -12,6 +12,7 @@ using Microsoft.Extensions.Options;
 using QuotesApi.Options;
 using QuotesApi.Features.Collections.Commands;
 using QuotesApi.Features.Collections.Queries;
+using QuotesApi.Middleware;
 namespace QuotesApi.Extensions;
 
 public static class InfrastructureExtensions
@@ -93,6 +94,48 @@ public static class InfrastructureExtensions
             // returning a 500 for requests that use internal tokens.
             options.Events = new JwtBearerEvents
             {
+                OnAuthenticationFailed = context =>
+                {
+                    context.Fail(context.Exception);
+                    return Task.CompletedTask;
+                }
+            };
+        })
+        // The UI gateway's managed identity (see GatewayMiddleware). Same
+        // Entra app, but read from its own header. No policy lists this
+        // scheme, so it never identifies a user.
+        .AddJwtBearer(AuthSchemes.Gateway, options =>
+        {
+            options.Authority = entraIssuer;
+            options.MapInboundClaims = false;
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+                ValidIssuer = entraIssuer,
+                ValidAudience = clientId,
+                ClockSkew = TimeSpan.FromMinutes(1),
+                AuthenticationType = AuthSchemes.Gateway
+            };
+            options.Events = new JwtBearerEvents
+            {
+                OnMessageReceived = context =>
+                {
+                    const string prefix = "Bearer ";
+                    var header = context.Request
+                        .Headers[GatewayMiddleware.HeaderName].ToString();
+
+                    // Without NoResult() the handler would fall back to
+                    // the Authorization header.
+                    if (header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        context.Token = header[prefix.Length..].Trim();
+                    else
+                        context.NoResult();
+
+                    return Task.CompletedTask;
+                },
                 OnAuthenticationFailed = context =>
                 {
                     context.Fail(context.Exception);
@@ -204,4 +247,5 @@ public static class AuthSchemes
 {
     public const string Internal = "InternalJwt";
     public const string Entra = "EntraJwt";
+    public const string Gateway = "GatewayJwt";
 }

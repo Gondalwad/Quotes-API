@@ -142,6 +142,9 @@ await using (var scope = app.Services.CreateAsyncScope())
     }
 }
 
+// Off unless Gateway:Required is true
+app.UseMiddleware<GatewayMiddleware>();
+
 app.UseAuthentication();
 app.UseAuthorization();
 // Map API endpoints
