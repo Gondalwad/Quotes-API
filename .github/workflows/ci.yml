@@ -96,3 +96,104 @@ jobs:
           path: |
             **/coverage.cobertura.xml
             CoverageReport/
+
+  # Releases main to Azure Container Apps after the tests pass and the
+  # release is approved in GitHub (the "production" environment).
+  #
+  # Only the image changes. Settings and secrets stay as they are in Azure,
+  # and database changes are not applied: run SQL scripts before merging.
+  deploy:
+    needs: build-and-test
+    # Skipped until the Azure identity is set up (AZURE_CLIENT_ID variable).
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      vars.AZURE_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    # Never cancel a deployment halfway; a newer one waits.
+    concurrency: production
+    permissions:
+      contents: read
+      id-token: write # lets azure/login use GitHub OIDC: no stored secret
+    env:
+      RESOURCE_GROUP: rg-quote-api-env-21
+      APP_NAME: quotes-api
+      CONTAINER_NAME: main
+      REGISTRY: cr26jwmg4df35lq
+      REPOSITORY: quotes-api/quotes-api-quote-api-env-21
+      GATEWAY_URL: https://func-quotes-gateway-5317.azurewebsites.net
+
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Sign in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Tagged with the commit, so the running version can always be traced.
+      - name: Build and push the image
+        id: image
+        run: |
+          image="$REGISTRY.azurecr.io/$REPOSITORY:$GITHUB_SHA"
+          dotnet publish QuotesApi.csproj --configuration Release \
+            -t:PublishContainer -p:ContainerImageTag="$GITHUB_SHA"
+          docker tag "quotes-api:$GITHUB_SHA" "$image"
+          az acr login --name "$REGISTRY"
+          docker push "$image"
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+
+      - name: Remember the current image
+        id: previous
+        run: |
+          image=$(az containerapp show -n "$APP_NAME" -g "$RESOURCE_GROUP" \
+            --query "properties.template.containers[?name=='$CONTAINER_NAME'].image | [0]" -o tsv)
+          test -n "$image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+      # The old version keeps serving until the new one is ready.
+      - name: Release
+        id: release
+        run: |
+          az containerapp update -n "$APP_NAME" -g "$RESOURCE_GROUP" \
+            --container-name "$CONTAINER_NAME" \
+            --image "${{ steps.image.outputs.name }}" --output none
+
+          for attempt in $(seq 1 30); do
+            read -r latest ready <<< "$(az containerapp show -n "$APP_NAME" -g "$RESOURCE_GROUP" \
+              --query "[properties.latestRevisionName, properties.latestReadyRevisionName] | join(' ', @)" -o tsv)"
+            echo "Attempt $attempt: latest=$latest ready=$ready"
+            if [ -n "$latest" ] && [ "$latest" = "$ready" ]; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::The new version did not become ready."
+          exit 1
+
+      # The API refuses direct /api calls, so quotes are read through the
+      # gateway. Retries cover a cold gateway and a paused database.
+      - name: Smoke test
+        run: |
+          get() { curl -fsS --retry 6 --retry-delay 5 --retry-all-errors --max-time 100 "$@"; }
+          host=$(az containerapp show -n "$APP_NAME" -g "$RESOURCE_GROUP" \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          get "https://$host/health" | grep -q 'Healthy'
+          get "$GATEWAY_URL/api/quotes?page=1&size=1" | grep -q '"id"'
+
+      # The run still ends as failed, so a rollback is never missed.
+      - name: Roll back to the previous image
+        if: (failure() || cancelled()) && steps.release.outcome != 'skipped'
+        run: |
+          az containerapp update -n "$APP_NAME" -g "$RESOURCE_GROUP" \
+            --container-name "$CONTAINER_NAME" \
+            --image "${{ steps.previous.outputs.image }}" --output none
+          echo "::warning::Rolled back to ${{ steps.previous.outputs.image }}"
