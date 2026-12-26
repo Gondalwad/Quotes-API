@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
 using QuotesApi.Extensions;
@@ -9,10 +10,16 @@ namespace QuotesApi.Middleware;
 /// gateway. The gateway proves itself with its managed identity token in
 /// X-Gateway-Authorization. The user's own token stays in Authorization and
 /// is checked separately by the endpoint policies.
+///
+/// The gateway also sends the user's IP address in X-Gateway-Client-IP. It
+/// is used only when the gateway token is valid, whether or not the gateway
+/// is required; from anyone else the header is ignored, so a caller cannot
+/// pick the address it is rate limited under.
 /// </summary>
 public class GatewayMiddleware
 {
     public const string HeaderName = "X-Gateway-Authorization";
+    public const string ClientIpHeaderName = "X-Gateway-Client-IP";
     public const string RequiredRole = "Gateway.Invoke";
 
     private readonly RequestDelegate _next;
@@ -28,9 +35,22 @@ public class GatewayMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (!_configuration.GetValue<bool>("Gateway:Required") ||
-            !context.Request.Path.StartsWithSegments("/api") ||
-            await IsGatewayAsync(context))
+        var isApiRequest = context.Request.Path.StartsWithSegments("/api");
+        var isGateway = isApiRequest && await IsGatewayAsync(context);
+
+        // Without this, every UI user would share the gateway's address and
+        // so one rate limit. A missing or invalid value changes nothing.
+        if (isGateway &&
+            IPAddress.TryParse(
+                context.Request.Headers[ClientIpHeaderName].ToString(),
+                out var clientIp))
+        {
+            context.Connection.RemoteIpAddress = clientIp;
+        }
+
+        if (isGateway ||
+            !isApiRequest ||
+            !_configuration.GetValue<bool>("Gateway:Required"))
         {
             await _next(context);
             return;

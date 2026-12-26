@@ -34,6 +34,7 @@ builder.Logging.ClearProviders();
 
 // Register services
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddClientRateLimiting(builder.Configuration);
 
 // Register HTTP resilience policies for external API calls
 builder.Services.AddHttpResilience();
@@ -142,8 +143,12 @@ await using (var scope = app.Services.CreateAsyncScope())
     }
 }
 
-// Off unless Gateway:Required is true
+// These three run in this order. The first two find the real client IP
+// address (from Azure's ingress, then from our gateway if it proves its
+// identity); the rate limiter then counts requests per address.
+app.UseForwardedHeaders();
 app.UseMiddleware<GatewayMiddleware>();
+app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();
