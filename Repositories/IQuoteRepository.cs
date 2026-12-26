@@ -9,6 +9,7 @@ public interface IQuoteRepository
         int page,
         int size,
         string? search,
+        string? author,
         CancellationToken cancellationToken); // cancellation token for async operations
 
     Task<Quote?> GetByIdAsync(

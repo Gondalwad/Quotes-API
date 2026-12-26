@@ -5,11 +5,17 @@ using QuotesApi.Models;
 using QuotesApi.Services;
 using Microsoft.EntityFrameworkCore;
 using QuotesApi.Observability;
-using System.Text.RegularExpressions;
+using System.Text;
+using QuotesApi.Validators;
 namespace QuotesApi.Extensions;
 
 public static class AuthEndpointExtensions
 {
+    // Checked when the email is unknown, so that case takes as long as a
+    // wrong password and response time doesn't reveal who has an account.
+    private static readonly string UnknownUserHash =
+        BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString());
+
     public static WebApplication MapAuthEndpoints(
         this WebApplication app)
     {
@@ -48,16 +54,24 @@ public static class AuthEndpointExtensions
         }
 
         // validate email format and password strength
-        if (!IsValidEmail(request.Email))
+        if (!InputRules.IsValidEmail(request.Email))
         {
             return Results.BadRequest(
                 "Invalid email format.");
         }
 
-        if (!IsValidPassword(request.Password))
+        if (request.Password.Length < InputRules.MinPasswordLength)
         {
             return Results.BadRequest(
                 "Password must be at least 8 characters long.");
+        }
+
+        // BCrypt ignores everything after 72 bytes, so reject longer
+        // passwords instead of silently using only part of them.
+        if (Encoding.UTF8.GetByteCount(request.Password) > InputRules.MaxPasswordBytes)
+        {
+            return Results.BadRequest(
+                "Password must be at most 72 bytes long.");
         }
 
         // check if a user with the same email already exists
@@ -117,15 +131,13 @@ public static class AuthEndpointExtensions
             u => u.Email == request.Email,
             cancellationToken);
 
-        if (user == null)
-        {
-            return Results.Unauthorized();
-        }
-
+        // No 72-byte limit here: accounts created before the limit may have
+        // longer passwords, and they must still be able to sign in.
         bool isPasswordValid = BCrypt.Net.BCrypt.Verify(
-            request.Password, user.PasswordHash);
+            request.Password, user?.PasswordHash ?? UnknownUserHash);
 
-        if (!isPasswordValid)
+        // Same answer for both cases, so it does not reveal which was wrong.
+        if (user == null || !isPasswordValid)
         {
             return Results.Unauthorized();
         }
@@ -322,30 +334,12 @@ public static class AuthEndpointExtensions
         return Results.NoContent();
     }
 
-    // Users.Email is nvarchar(450); 254 is the practical maximum length of
-    // an email address. Checking the length first also keeps the regex
-    // from running on very long input.
-    private const int MaxEmailLength = 254;
-
-    private static bool IsValidEmail(string email)
-    {
-        return !string.IsNullOrWhiteSpace(email) &&
-               email.Length <= MaxEmailLength &&
-               Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$");
-    }
-
     // 2601: duplicate key in a unique index; 2627: unique constraint.
     private static bool IsUniqueKeyViolation(DbUpdateException ex) =>
         ex.InnerException is Microsoft.Data.SqlClient.SqlException
         {
             Number: 2601 or 2627
         };
-
-    private static bool IsValidPassword(string password)
-    {
-        return !string.IsNullOrWhiteSpace(password) &&
-               password.Length >= 8;
-    }
 }
 
 public record LoginRequest(string Email, string Password);

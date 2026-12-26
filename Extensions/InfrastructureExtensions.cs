@@ -44,6 +44,9 @@ public static class InfrastructureExtensions
         services.AddSingleton<IClock, SystemClock>(); // added singledton for IClock and SystemClock
         services.AddScoped<TokenService>();
         services.AddScoped<RefreshTokenValidator>();
+        // Deletes old refresh tokens in the background, once a day.
+        services.AddScoped<RefreshTokenCleanup>();
+        services.AddHostedService<RefreshTokenCleanupService>();
 
         // Typed "Jwt" section. Same as services.Configure<JwtOptions>(...),
         // plus validation that fails at startup instead of on first login.

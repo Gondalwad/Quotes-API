@@ -9,6 +9,9 @@ namespace QuotesApi.Features.Collections;
 /// </summary>
 public sealed record CollectionOwner
 {
+    // Size of the indexed Collections.OwnerId and OwnerIssuer columns.
+    public const int MaxIdentifierLength = 255;
+
     public string Subject { get; }
 
     public string Issuer { get; }
@@ -18,14 +21,14 @@ public sealed record CollectionOwner
         if (!IsUsableIdentifier(subject))
         {
             throw new ArgumentException(
-                "Subject must be non-empty without leading or trailing whitespace.",
+                "Subject must be 1 to 255 characters without leading or trailing whitespace.",
                 nameof(subject));
         }
 
         if (!IsUsableIdentifier(issuer))
         {
             throw new ArgumentException(
-                "Issuer must be non-empty without leading or trailing whitespace.",
+                "Issuer must be 1 to 255 characters without leading or trailing whitespace.",
                 nameof(issuer));
         }
 
@@ -54,5 +57,6 @@ public sealed record CollectionOwner
     // out of the database and out of every owner filter.
     private static bool IsUsableIdentifier(string? value) =>
         !string.IsNullOrWhiteSpace(value) &&
+        value.Length <= MaxIdentifierLength &&
         value.Trim().Length == value.Length;
 }

@@ -19,6 +19,9 @@
       },
       "jwtSigningKey": {
         "value": "${JWT_SIGNING_KEY}"
+      },
+      "sqlConnectionString": {
+        "value": "${SQL_CONNECTION_STRING}"
       }
     }
 }

@@ -35,7 +35,7 @@ public class QuoteListEndpointTests : IntegrationTestBase
             .Take(size);
 
     private static readonly string[] QuoteJsonProperties =
-        { "author", "createdAt", "id", "ownerId", "ownerIssuer", "text" };
+        { "author", "createdAt", "id", "text" };
 
     /// <summary>
     /// Seeds <paramref name="count"/> quotes, deletes two so the ids have
@@ -81,8 +81,6 @@ public class QuoteListEndpointTests : IntegrationTestBase
             Assert.Equal(expected[i].Id, actual[i].Id);
             Assert.Equal(expected[i].Author, actual[i].Author);
             Assert.Equal(expected[i].Text, actual[i].Text);
-            Assert.Equal(expected[i].OwnerId, actual[i].OwnerId);
-            Assert.Equal(expected[i].OwnerIssuer, actual[i].OwnerIssuer);
             Assert.Equal(expected[i].CreatedAt, actual[i].CreatedAt);
         }
     }
@@ -117,8 +115,9 @@ public class QuoteListEndpointTests : IntegrationTestBase
         _output.WriteLine("Original EF Core ToQueryString():");
         _output.WriteLine(efSql);
         _output.WriteLine("");
-        _output.WriteLine("Dapper (QuoteRepository.GetAllSql):");
-        _output.WriteLine(QuoteRepository.GetAllSql);
+        var dapperSql = QuoteRepository.BuildGetAllSql(filterSearch: false, filterAuthor: false);
+        _output.WriteLine("Dapper (QuoteRepository.BuildGetAllSql):");
+        _output.WriteLine(dapperSql);
 
         foreach (var fragment in new[]
                  {
@@ -129,14 +128,14 @@ public class QuoteListEndpointTests : IntegrationTestBase
                  })
         {
             Assert.Contains(fragment, efSql);
-            Assert.Contains(fragment, QuoteRepository.GetAllSql);
+            Assert.Contains(fragment, dapperSql);
         }
     }
 
     // ---------- response structure ----------
 
     [Fact]
-    public async Task GetAll_ResponseKeepsTheQuoteJsonShape_IncludingNullOwners()
+    public async Task GetAll_ResponseHasTheQuoteJsonShape_WithoutOwners()
     {
         await SeedQuotesAsync();
 
@@ -156,13 +155,9 @@ public class QuoteListEndpointTests : IntegrationTestBase
         var first = body[0];
         Assert.Equal("Author 01 Ünïcödé", first.GetProperty("author").GetString());
         Assert.Equal("Text 1 — “quoted”", first.GetProperty("text").GetString());
-        Assert.Equal("owner-1", first.GetProperty("ownerId").GetString());
-        Assert.Equal(QuotesApiFactory.Issuer, first.GetProperty("ownerIssuer").GetString());
 
         var last = body[23];
         Assert.Equal("No Owner", last.GetProperty("author").GetString());
-        Assert.Equal(JsonValueKind.Null, last.GetProperty("ownerId").ValueKind);
-        Assert.Equal(JsonValueKind.Null, last.GetProperty("ownerIssuer").ValueKind);
     }
 
     // ---------- pagination and ordering ----------
@@ -242,7 +237,7 @@ public class QuoteListEndpointTests : IntegrationTestBase
         var repository = scope.ServiceProvider.GetRequiredService<IQuoteRepository>();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => repository.GetAllAsync(1, 10, search: null, cancelled.Token));
+            () => repository.GetAllAsync(1, 10, search: null, author: null, cancelled.Token));
     }
 
     [Fact]
@@ -255,7 +250,7 @@ public class QuoteListEndpointTests : IntegrationTestBase
             Quote.Create("Grace Hopper", "It's easier to ask forgiveness.", "1", QuotesApiFactory.Issuer),
             CancellationToken.None);
 
-        var quotes = await repository.GetAllAsync(1, 10, search: null, CancellationToken.None);
+        var quotes = await repository.GetAllAsync(1, 10, search: null, author: null, CancellationToken.None);
 
         var quote = Assert.Single(quotes);
         Assert.Equal(created.Id, quote.Id);

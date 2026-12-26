@@ -1,3 +1,4 @@
+using QuotesApi.Validators;
 
 // addedd as part of AggregateRoot pattern
 public class Collection
@@ -14,6 +15,14 @@ public class Collection
             if (string.IsNullOrWhiteSpace(value) || value.Length < 3 || value.Length > 80)
             {
                 throw new ArgumentException("Name must be between 3 and 80 characters.");
+            }
+
+            // EF Core loads rows through the field, so names saved before
+            // this rule existed can still be read.
+            if (!InputRules.HasOnlyNameCharacters(value))
+            {
+                throw new ArgumentException(
+                    $"Name {InputRules.NameCharactersMessage}.");
             }
 
             _name = value;

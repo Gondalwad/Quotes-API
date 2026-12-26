@@ -1,6 +1,7 @@
 
 using Microsoft.EntityFrameworkCore;
 
+using QuotesApi.Features.Collections;
 using QuotesApi.Models;
 
 namespace QuotesApi.Data;
@@ -39,10 +40,15 @@ public class QuotesDbContext : DbContext
             // OwnerIssuer is nullable: legacy rows have no known issuer.
             entity.Property(c => c.OwnerId)
                 .IsRequired()
+                .HasMaxLength(CollectionOwner.MaxIdentifierLength)
                 .UseCollation(OwnerCollation);
 
             entity.Property(c => c.OwnerIssuer)
+                .HasMaxLength(CollectionOwner.MaxIdentifierLength)
                 .UseCollation(OwnerCollation);
+
+            // Collections are always listed by owner.
+            entity.HasIndex(c => new { c.OwnerId, c.OwnerIssuer });
 
             entity.OwnsMany(c => c.Items, item =>
             {
