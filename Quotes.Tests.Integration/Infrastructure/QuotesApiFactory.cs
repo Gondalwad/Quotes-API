@@ -76,7 +76,9 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
             // Give the Entra scheme its signing keys directly instead of
             // fetching them from login.microsoftonline.com. The app's
             // validation rules (issuer, audience, lifetime) are unchanged.
-            services.Configure<JwtBearerOptions>(AuthSchemes.Entra, options =>
+            // The Gateway scheme trusts the same Entra tenant.
+            foreach (var scheme in new[] { AuthSchemes.Entra, AuthSchemes.Gateway })
+            services.Configure<JwtBearerOptions>(scheme, options =>
             {
                 var configuration = new OpenIdConnectConfiguration
                 {
