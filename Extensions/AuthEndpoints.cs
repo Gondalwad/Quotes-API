@@ -21,13 +21,17 @@ public static class AuthEndpointExtensions
     {
         var group = app.MapGroup("/api/auth");
 
-        group.MapPost("/login", Login).AllowAnonymous();
+        group.MapPost("/login", Login).AllowAnonymous()
+            .RequireRateLimiting(RateLimitingExtensions.LoginPolicy);
 
-        group.MapPost("/refresh", Refresh).AllowAnonymous();
+        group.MapPost("/refresh", Refresh).AllowAnonymous()
+            .RequireRateLimiting(RateLimitingExtensions.RefreshPolicy);
 
         group.MapPost("/logout", Logout).AllowAnonymous();
 
-        group.MapPost("/register", RegisterUser).AllowAnonymous();
+        group.MapPost("/register", RegisterUser).AllowAnonymous()
+            .RequireRateLimiting(RateLimitingExtensions.RegisterPolicy);
+
         return app;
     }
 

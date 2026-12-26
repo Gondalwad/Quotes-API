@@ -117,6 +117,31 @@ public abstract class IntegrationTestBase : IAsyncLifetime
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
+    // Shaped like a managed identity token: "roles", and no "scp".
+    protected string CreateGatewayToken(
+        string? role = "Gateway.Invoke",
+        string? audience = null,
+        string? signingKey = null,
+        bool expired = false)
+    {
+        var claims = new List<Claim> { new("sub", "gateway-identity") };
+        if (role is not null)
+            claims.Add(new Claim("roles", role));
+
+        var now = DateTime.UtcNow;
+        var key = new SymmetricSecurityKey(
+            Convert.FromBase64String(signingKey ?? Factory.EntraSigningKey));
+
+        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
+            issuer: QuotesApiFactory.EntraIssuer,
+            audience: audience ?? QuotesApiFactory.EntraAudience,
+            claims: claims,
+            notBefore: now.AddMinutes(-30),
+            expires: expired ? now.AddMinutes(-5) : now.AddMinutes(15),
+            signingCredentials: new SigningCredentials(
+                key, SecurityAlgorithms.HmacSha256)));
+    }
+
     protected HttpClient CreateAuthorizedClient(
         string scope, string subject = "1")
     {
