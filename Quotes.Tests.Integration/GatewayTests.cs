@@ -1,10 +1,7 @@
-using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Security.Claims;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.IdentityModel.Tokens;
 using Quotes.Tests.Integration.Infrastructure;
 
 namespace Quotes.Tests.Integration;
@@ -30,31 +27,6 @@ public class GatewayTests : IntegrationTestBase
             client.DefaultRequestHeaders.Add(Header, $"Bearer {gatewayToken}");
 
         return client;
-    }
-
-    // Shaped like a managed identity token: "roles", and no "scp".
-    private string CreateGatewayToken(
-        string? role = "Gateway.Invoke",
-        string? audience = null,
-        string? signingKey = null,
-        bool expired = false)
-    {
-        var claims = new List<Claim> { new("sub", "gateway-identity") };
-        if (role is not null)
-            claims.Add(new Claim("roles", role));
-
-        var now = DateTime.UtcNow;
-        var key = new SymmetricSecurityKey(
-            Convert.FromBase64String(signingKey ?? Factory.EntraSigningKey));
-
-        return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
-            issuer: QuotesApiFactory.EntraIssuer,
-            audience: audience ?? QuotesApiFactory.EntraAudience,
-            claims: claims,
-            notBefore: now.AddMinutes(-30),
-            expires: expired ? now.AddMinutes(-5) : now.AddMinutes(15),
-            signingCredentials: new SigningCredentials(
-                key, SecurityAlgorithms.HmacSha256)));
     }
 
     [Fact]

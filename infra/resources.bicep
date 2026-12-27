@@ -1,6 +1,10 @@
 @secure()
 param jwtSigningKey string
 
+@secure()
+@description('SQL Server / Azure SQL connection string used by the API')
+param sqlConnectionString string
+
 @description('The location used for all deployed resources')
 param location string = resourceGroup().location
 
@@ -87,6 +91,10 @@ module quotesApi 'br/public:avm/res/app/container-app:0.8.0' = {
           name: 'jwt-signing-key'
           value: jwtSigningKey
         }
+        {
+          name: 'sql-connection-string'
+          value: sqlConnectionString
+        }
       ]
     }
 
@@ -113,7 +121,7 @@ module quotesApi 'br/public:avm/res/app/container-app:0.8.0' = {
           }
           {
             name: 'ConnectionStrings__DefaultConnection'
-            value: 'Data Source=/tmp/quotes.db'
+            secretRef: 'sql-connection-string'
           }
           {
             name: 'ApplicationInsights__ConnectionString'

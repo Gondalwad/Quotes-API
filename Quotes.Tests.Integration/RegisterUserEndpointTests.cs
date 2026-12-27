@@ -84,7 +84,7 @@ public class RegisterUserEndpointTests : IntegrationTestBase
 
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
         Assert.False(string.IsNullOrEmpty(body.GetProperty("access_token").GetString()));
-        Assert.False(string.IsNullOrEmpty(body.GetProperty("refresh_token").GetString()));
+        Assert.NotEmpty(ReadRefreshToken(login));
     }
 
     [Fact]

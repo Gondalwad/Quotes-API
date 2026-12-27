@@ -5,23 +5,35 @@ using QuotesApi.Models;
 using QuotesApi.Services;
 using Microsoft.EntityFrameworkCore;
 using QuotesApi.Observability;
-using System.Text.RegularExpressions;
+using System.Text;
+using QuotesApi.Validators;
 namespace QuotesApi.Extensions;
 
 public static class AuthEndpointExtensions
 {
+    // Checked when the email is unknown, so that case takes as long as a
+    // wrong password and response time doesn't reveal who has an account.
+    private static readonly string UnknownUserHash =
+        BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString());
+
     public static WebApplication MapAuthEndpoints(
         this WebApplication app)
     {
         var group = app.MapGroup("/api/auth");
 
-        group.MapPost("/login", Login).AllowAnonymous();
+        group.MapPost("/login", Login).AllowAnonymous()
+            .RequireRateLimiting(RateLimitingExtensions.LoginPolicy);
 
-        group.MapPost("/refresh", Refresh).AllowAnonymous();
+        group.MapPost("/refresh", Refresh).AllowAnonymous()
+            .RequireRateLimiting(RateLimitingExtensions.RefreshPolicy)
+            .AddEndpointFilter<ClientHeaderFilter>();
 
-        group.MapPost("/logout", Logout).AllowAnonymous();
+        group.MapPost("/logout", Logout).AllowAnonymous()
+            .AddEndpointFilter<ClientHeaderFilter>();
 
-        group.MapPost("/register", RegisterUser).AllowAnonymous();
+        group.MapPost("/register", RegisterUser).AllowAnonymous()
+            .RequireRateLimiting(RateLimitingExtensions.RegisterPolicy);
+
         return app;
     }
 
@@ -48,16 +60,24 @@ public static class AuthEndpointExtensions
         }
 
         // validate email format and password strength
-        if (!IsValidEmail(request.Email))
+        if (!InputRules.IsValidEmail(request.Email))
         {
             return Results.BadRequest(
                 "Invalid email format.");
         }
 
-        if (!IsValidPassword(request.Password))
+        if (request.Password.Length < InputRules.MinPasswordLength)
         {
             return Results.BadRequest(
                 "Password must be at least 8 characters long.");
+        }
+
+        // BCrypt ignores everything after 72 bytes, so reject longer
+        // passwords instead of silently using only part of them.
+        if (Encoding.UTF8.GetByteCount(request.Password) > InputRules.MaxPasswordBytes)
+        {
+            return Results.BadRequest(
+                "Password must be at most 72 bytes long.");
         }
 
         // check if a user with the same email already exists
@@ -98,11 +118,14 @@ public static class AuthEndpointExtensions
     }
 
     // Endpoint for user login
-    // Validates the request body, checks user credentials, and returns access and refresh tokens if valid.
+    // Validates the request body and checks the credentials. Returns the access
+    // token in the body and the refresh token in an HttpOnly cookie.
     private static async Task<IResult> Login(
         LoginRequest request,
         QuotesDbContext context,
+        HttpContext httpContext,
         TokenService tokenService,
+        RefreshTokenCookie refreshCookie,
         IOptionsSnapshot<JwtOptions> jwtOptions,
         CancellationToken cancellationToken)
     {
@@ -117,15 +140,13 @@ public static class AuthEndpointExtensions
             u => u.Email == request.Email,
             cancellationToken);
 
-        if (user == null)
-        {
-            return Results.Unauthorized();
-        }
-
+        // No 72-byte limit here: accounts created before the limit may have
+        // longer passwords, and they must still be able to sign in.
         bool isPasswordValid = BCrypt.Net.BCrypt.Verify(
-            request.Password, user.PasswordHash);
+            request.Password, user?.PasswordHash ?? UnknownUserHash);
 
-        if (!isPasswordValid)
+        // Same answer for both cases, so it does not reveal which was wrong.
+        if (user == null || !isPasswordValid)
         {
             return Results.Unauthorized();
         }
@@ -146,19 +167,30 @@ public static class AuthEndpointExtensions
 
         await context.SaveChangesAsync(cancellationToken);
 
-        return Results.Ok(new
-        {
-            access_token = accessToken,
-            refresh_token = rawRefreshToken,
-            expires_in = (int)jwtOptions.Value
-                .AccessTokenLifetime.TotalSeconds
-        });
+        refreshCookie.Write(httpContext.Response, rawRefreshToken);
+
+        return SignedIn(user, accessToken, jwtOptions.Value);
     }
 
+    // Body shared by login and refresh. The UI needs the email after a page
+    // reload, when it no longer has the login form's value.
+    private static IResult SignedIn(
+        User user, string accessToken, JwtOptions jwt) =>
+        Results.Ok(new
+        {
+            access_token = accessToken,
+            expires_in = (int)jwt.AccessTokenLifetime.TotalSeconds,
+            email = user.Email
+        });
+
+    // Exchanges the refresh token cookie for a new access token and a new
+    // cookie. Each refresh token is meant to be used once: see WasJustReplaced
+    // for the exception.
     private static async Task<IResult> Refresh(
-        RefreshRequest request,
         QuotesDbContext context,
+        HttpContext httpContext,
         TokenService tokenService,
+        RefreshTokenCookie refreshCookie,
         IOptionsSnapshot<JwtOptions> jwtOptions,
         IClock clock,
         ILogger<TokenService> logger,
@@ -166,14 +198,13 @@ public static class AuthEndpointExtensions
         CancellationToken cancellationToken)
     {
         using var activity = Telemetry.Source.StartActivity("auth.refresh-token");
-        if (string.IsNullOrWhiteSpace(request.RefreshToken))
+
+        if (RefreshTokenCookie.Read(httpContext.Request) is not { } currentToken)
         {
-            return Results.BadRequest(
-                "Refresh token is required.");
+            return Results.Unauthorized();
         }
 
-        string hashedToken =
-            tokenService.HashToken(request.RefreshToken);
+        string hashedToken = tokenService.HashToken(currentToken);
 
         DateTime now = clock.UtcNow.UtcDateTime;
 
@@ -182,70 +213,52 @@ public static class AuthEndpointExtensions
             await context.Database.BeginTransactionAsync(
                 cancellationToken);
 
-        var oldToken =
-            await context.RefreshTokens.FirstOrDefaultAsync(
-                t => t.Token == hashedToken,
-                cancellationToken);
-
-        // Validate the refresh token using our new validator.
+        var oldToken = await FindTokenAsync(context, hashedToken, cancellationToken);
         var status = refreshTokenValidator.Validate(oldToken);
 
-        // Detect reuse of an already replaced token.
+        string rawRefreshToken = tokenService.GenerateRefreshToken();
+
+        // Replace the old token only if it is still active.
+        if (status == RefreshTokenStatus.Valid &&
+            !await TryReplaceAsync(
+                context, oldToken!.Id, tokenService.HashToken(rawRefreshToken),
+                now, cancellationToken))
+        {
+            // Another request replaced or revoked it a moment ago: look again.
+            oldToken = await FindTokenAsync(context, hashedToken, cancellationToken);
+            status = refreshTokenValidator.Validate(oldToken);
+        }
+
+        // An already replaced token normally means it was stolen.
         if (status == RefreshTokenStatus.Reused)
         {
-            return await RevokeFamilyForReuse(
-                context, transaction, logger, oldToken!, now,
-                cancellationToken);
-        }
+            if (!await WasJustReplaced(
+                    context, oldToken!, now,
+                    jwtOptions.Value.RefreshTokenReuseGrace, cancellationToken))
+            {
+                refreshCookie.Clear(httpContext.Response);
 
-        // Reject missing, revoked or expired tokens.
-        if (status != RefreshTokenStatus.Valid || oldToken == null)
+                return await RevokeFamilyForReuse(
+                    context, transaction, logger, oldToken!, now,
+                    cancellationToken);
+            }
+        }
+        // Missing, revoked or expired token.
+        else if (status != RefreshTokenStatus.Valid)
         {
+            refreshCookie.Clear(httpContext.Response);
             return Results.Unauthorized();
         }
 
-        var user = await context.Users.FirstOrDefaultAsync(
-            u => u.Id == oldToken.UserId,
+        // The foreign key guarantees that the user exists.
+        var user = await context.Users.SingleAsync(
+            u => u.Id == oldToken!.UserId,
             cancellationToken);
 
-        if (user == null)
-        {
-            return Results.Unauthorized();
-        }
         activity?.SetTag("user.id", user.Id);
-        // Generate a new refresh token.
-        string rawRefreshToken =
-            tokenService.GenerateRefreshToken();
 
-        var newToken = tokenService.CreateRefreshToken(
-            user.Id,
-            rawRefreshToken,
-            oldToken.FamilyId);
-
-        // Revoke the old token only if it is still active.
-        int updated = await context.RefreshTokens
-            .Where(t =>
-                t.Id == oldToken.Id &&
-                t.RevokedAt == null &&
-                t.ReplacedByToken == null &&
-                t.ExpiresAt > now)
-            .ExecuteUpdateAsync(
-                setters => setters
-                    .SetProperty(
-                        t => t.RevokedAt, (DateTime?)now)
-                    .SetProperty(
-                        t => t.ReplacedByToken, newToken.Token),
-                cancellationToken);
-
-        // Handle concurrent refresh-token reuse.
-        if (updated == 0)
-        {
-            return await RevokeFamilyForReuse(
-                context, transaction, logger, oldToken, now,
-                cancellationToken);
-        }
-
-        context.RefreshTokens.Add(newToken);
+        context.RefreshTokens.Add(tokenService.CreateRefreshToken(
+            user.Id, rawRefreshToken, oldToken!.FamilyId));
 
         await context.SaveChangesAsync(cancellationToken);
 
@@ -254,14 +267,66 @@ public static class AuthEndpointExtensions
 
         await transaction.CommitAsync(cancellationToken);
         activity?.SetTag("auth.result", "success");
-        return Results.Ok(new
-        {
-            access_token = accessToken,
-            refresh_token = rawRefreshToken,
-            expires_in = (int)jwtOptions.Value
-                .AccessTokenLifetime.TotalSeconds
-        });
+
+        refreshCookie.Write(httpContext.Response, rawRefreshToken);
+
+        return SignedIn(user, accessToken, jwtOptions.Value);
     }
+
+    // Not tracked: Refresh may read the same row twice and must see changes.
+    private static Task<RefreshToken?> FindTokenAsync(
+        QuotesDbContext context,
+        string hashedToken,
+        CancellationToken cancellationToken) =>
+        context.RefreshTokens
+            .AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Token == hashedToken, cancellationToken);
+
+    // One UPDATE that also checks the token is still active, so only one of
+    // several simultaneous requests can succeed. Returns whether it did.
+    private static async Task<bool> TryReplaceAsync(
+        QuotesDbContext context,
+        int tokenId,
+        string newTokenHash,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        int updated = await context.RefreshTokens
+            .Where(t =>
+                t.Id == tokenId &&
+                t.RevokedAt == null &&
+                t.ReplacedByToken == null &&
+                t.ExpiresAt > now)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(
+                        t => t.RevokedAt, (DateTime?)now)
+                    .SetProperty(
+                        t => t.ReplacedByToken, newTokenHash),
+                cancellationToken);
+
+        return updated == 1;
+    }
+
+    // Two tabs that reload together send the same cookie, and a reload can
+    // interrupt a refresh before the new cookie arrives. Neither is theft, so
+    // a token may be used again for a few seconds after it was replaced.
+    // Requiring another active token in the family means this never works
+    // after signing out or after theft was detected.
+    private static async Task<bool> WasJustReplaced(
+        QuotesDbContext context,
+        RefreshToken token,
+        DateTime now,
+        TimeSpan grace,
+        CancellationToken cancellationToken) =>
+        token.RevokedAt is { } replacedAt &&
+        now - replacedAt < grace &&
+        await context.RefreshTokens.AnyAsync(
+            t => t.FamilyId == token.FamilyId &&
+                 t.RevokedAt == null &&
+                 t.ExpiresAt > now,
+            cancellationToken);
+
     private static async Task<IResult> RevokeFamilyForReuse(
         QuotesDbContext context,
         Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction,
@@ -292,46 +357,38 @@ public static class AuthEndpointExtensions
         return Results.Unauthorized();
     }
 
+    // Ends this login by revoking its whole token family, because one login
+    // can have more than one active token (see WasJustReplaced). Always
+    // succeeds, so signing out twice is harmless.
     private static async Task<IResult> Logout(
-        RefreshRequest request,
         QuotesDbContext context,
+        HttpContext httpContext,
         TokenService tokenService,
+        RefreshTokenCookie refreshCookie,
         IClock clock,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.RefreshToken))
+        if (RefreshTokenCookie.Read(httpContext.Request) is { } currentToken)
         {
-            return Results.BadRequest(
-                "Refresh token is required.");
+            string hashedToken = tokenService.HashToken(currentToken);
+
+            DateTime now = clock.UtcNow.UtcDateTime;
+
+            await context.RefreshTokens
+                .Where(t =>
+                    t.RevokedAt == null &&
+                    context.RefreshTokens.Any(current =>
+                        current.Token == hashedToken &&
+                        current.FamilyId == t.FamilyId))
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(
+                        t => t.RevokedAt, (DateTime?)now),
+                    cancellationToken);
         }
 
-        string hashedToken =
-            tokenService.HashToken(request.RefreshToken);
-
-        DateTime now = clock.UtcNow.UtcDateTime;
-
-        await context.RefreshTokens
-            .Where(t =>
-                t.Token == hashedToken &&
-                t.RevokedAt == null)
-            .ExecuteUpdateAsync(
-                setters => setters.SetProperty(
-                    t => t.RevokedAt, (DateTime?)now),
-                cancellationToken);
+        refreshCookie.Clear(httpContext.Response);
 
         return Results.NoContent();
-    }
-
-    // Users.Email is nvarchar(450); 254 is the practical maximum length of
-    // an email address. Checking the length first also keeps the regex
-    // from running on very long input.
-    private const int MaxEmailLength = 254;
-
-    private static bool IsValidEmail(string email)
-    {
-        return !string.IsNullOrWhiteSpace(email) &&
-               email.Length <= MaxEmailLength &&
-               Regex.IsMatch(email, @"^[^@\s]+@[^@\s]+\.[^@\s]+$");
     }
 
     // 2601: duplicate key in a unique index; 2627: unique constraint.
@@ -340,17 +397,9 @@ public static class AuthEndpointExtensions
         {
             Number: 2601 or 2627
         };
-
-    private static bool IsValidPassword(string password)
-    {
-        return !string.IsNullOrWhiteSpace(password) &&
-               password.Length >= 8;
-    }
 }
 
 public record LoginRequest(string Email, string Password);
 
 // Validated by RegisterUser: email format and length, password length.
 public record RegisterUserRequest(string Email, string Password);
-
-public record RefreshRequest(string RefreshToken);

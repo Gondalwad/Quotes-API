@@ -26,25 +26,28 @@ public static class QuoteEndpointExtensions
     return app;
     }
 
-    // GET /api/quotes?page=1&size=10
+    // GET /api/quotes?page=1&size=10&search=...&author=...
     private static async Task<IResult> GetAllQuotes(
         IQuoteRepository repository,
         CancellationToken cancellationToken,
         int page = 1,
         int size = 10,
-        string? search = null)
+        string? search = null,
+        string? author = null)
     {
         var errors = PaginationValidator.Validate(page, size);
 
-        // The above validations are now handled by PaginationValidator
+        // Add filter errors, so one response lists every invalid parameter.
+        foreach (var (key, messages) in QuoteValidator.ValidateFilters(search, author))
+            errors[key] = messages;
 
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
 
         var quotes = await repository.GetAllAsync(
-            page, size, search, cancellationToken);
+            page, size, search, author, cancellationToken);
 
-        return Results.Ok(quotes);
+        return Results.Ok(quotes.Select(QuoteResponse.From));
     }
 
     // GET /api/quotes/{id}
@@ -58,7 +61,7 @@ public static class QuoteEndpointExtensions
 
         return quote is null
             ? Results.NotFound()
-            : Results.Ok(quote);
+            : Results.Ok(QuoteResponse.From(quote));
     }
 
     // POST /api/quotes
@@ -94,7 +97,7 @@ public static class QuoteEndpointExtensions
 
         return Results.Created(
             $"/api/quotes/{createdQuote.Id}",
-            createdQuote);
+            QuoteResponse.From(createdQuote));
     }
 
     // DELETE /api/quotes/{id}
@@ -111,8 +114,9 @@ public static class QuoteEndpointExtensions
         if (quote is null)
             return Results.NotFound();
 
+        // Only the owner may delete it (checked by QuoteOwnerHandler).
         var result = await authorizationService.AuthorizeAsync(
-            user, id, "can-delete-quote");
+            user, quote, "can-delete-quote");
 
     if (!result.Succeeded)
         return Results.Forbid();
@@ -123,6 +127,17 @@ public static class QuoteEndpointExtensions
             ? Results.NoContent()
             : Results.NotFound();
     }
+}
+
+// What clients see. The owner columns are internal: GET is anonymous.
+public record QuoteResponse(
+    int Id,
+    string Author,
+    string Text,
+    DateTime CreatedAt)
+{
+    public static QuoteResponse From(Quote quote) =>
+        new(quote.Id, quote.Author, quote.Text, quote.CreatedAt);
 }
 
 public record CreateQuoteRequest(

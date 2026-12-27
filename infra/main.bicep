@@ -3,6 +3,10 @@ targetScope = 'subscription'
 @secure()
 param jwtSigningKey string
 
+@secure()
+@description('SQL Server / Azure SQL connection string used by the API')
+param sqlConnectionString string
+
 @minLength(1)
 @maxLength(64)
 @description('Name of the environment that can be used as part of naming resource convention')
@@ -47,6 +51,7 @@ module resources 'resources.bicep' = {
     principalType: principalType
     quotesApiExists: quotesApiExists
     jwtSigningKey: jwtSigningKey
+    sqlConnectionString: sqlConnectionString
   }
 }
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = resources.outputs.AZURE_CONTAINER_REGISTRY_ENDPOINT

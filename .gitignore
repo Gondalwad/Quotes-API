@@ -17,3 +17,4 @@ quotes.db-wal
 quotes.db-shm
 .azure
 misc
+refresh.json

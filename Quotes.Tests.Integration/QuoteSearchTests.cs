@@ -222,8 +222,6 @@ public class QuoteSearchTests : IntegrationTestBase
 
         Assert.Equal(expected.Author, quote.Author);
         Assert.Equal(expected.Text, quote.Text);
-        Assert.Equal(expected.OwnerId, quote.OwnerId);
-        Assert.Equal(expected.OwnerIssuer, quote.OwnerIssuer);
         Assert.Equal(expected.CreatedAt, quote.CreatedAt);
     }
 

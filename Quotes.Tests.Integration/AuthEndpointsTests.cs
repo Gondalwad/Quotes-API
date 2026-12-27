@@ -22,11 +22,23 @@ public class AuthEndpointsTests : IntegrationTestBase
         var body = await ReadJsonAsync(response);
 
         return (body.GetProperty("access_token").GetString()!,
-                body.GetProperty("refresh_token").GetString()!);
+                ReadRefreshToken(response));
     }
 
-    private Task<HttpResponseMessage> RefreshAsync(string refreshToken) =>
-        Client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken });
+    private Task<HttpResponseMessage> RefreshAsync(string? refreshToken) =>
+        PostWithRefreshCookieAsync(Client, "refresh", refreshToken);
+
+    private Task<HttpResponseMessage> LogoutAsync(string? refreshToken) =>
+        PostWithRefreshCookieAsync(Client, "logout", refreshToken);
+
+    private static void AssertCookieCleared(HttpResponseMessage response)
+    {
+        Assert.Equal("", ReadRefreshToken(response));
+        Assert.Contains("max-age=0", RefreshCookieHeader(response));
+    }
+
+    // Past the time in which a replaced token still works.
+    private void SkipGracePeriod() => Clock.Advance(TimeSpan.FromSeconds(31));
 
     // ---------- POST /api/auth/login ----------
 
@@ -41,8 +53,16 @@ public class AuthEndpointsTests : IntegrationTestBase
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.False(string.IsNullOrEmpty(body.GetProperty("access_token").GetString()));
-        Assert.False(string.IsNullOrEmpty(body.GetProperty("refresh_token").GetString()));
         Assert.Equal(15 * 60, body.GetProperty("expires_in").GetInt32());
+        Assert.Equal(Email, body.GetProperty("email").GetString());
+
+        // The refresh token is only in the cookie, where scripts can't read it.
+        Assert.False(body.TryGetProperty("refresh_token", out _));
+        Assert.NotEmpty(ReadRefreshToken(response));
+        var attributes = RefreshCookieHeader(response).Split("; ").Skip(1).Order();
+        Assert.Equal(
+            new[] { "Partitioned", "httponly", "max-age=604800", "path=/api/auth", "samesite=none", "secure" }.Order(),
+            attributes);
 
         var storedTokens = await WithDbAsync(db => db.RefreshTokens.CountAsync());
         Assert.Equal(1, storedTokens);
@@ -100,41 +120,72 @@ public class AuthEndpointsTests : IntegrationTestBase
 
         var response = await RefreshAsync(refresh);
         var body = await ReadJsonAsync(response);
-        var newRefresh = body.GetProperty("refresh_token").GetString();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.False(string.IsNullOrEmpty(body.GetProperty("access_token").GetString()));
-        Assert.NotEqual(refresh, newRefresh);
+        Assert.Equal(Email, body.GetProperty("email").GetString());
+        Assert.False(body.TryGetProperty("refresh_token", out _));
+        Assert.NotEqual(refresh, ReadRefreshToken(response));
     }
 
     [Fact]
     public async Task Refresh_ReusedToken_Returns401AndRevokesWholeFamily()
     {
         await SeedUserAsync(Email, Password);
+        var (_, original) = await LoginAsync();
+        var rotated = ReadRefreshToken(await RefreshAsync(original));
+        SkipGracePeriod();
 
-        // Login must succeed with exactly 200 OK and return a refresh token
-        // (assertions carried over from the legacy QuotesApi.Tests suite).
-        var login = await Client.PostAsJsonAsync(
-            "/api/auth/login", new { email = Email, password = Password });
-        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
-
-        var original = (await ReadJsonAsync(login))
-            .GetProperty("refresh_token").GetString();
-        Assert.False(string.IsNullOrEmpty(original));
-
-        var rotation = await RefreshAsync(original!);
-        Assert.Equal(HttpStatusCode.OK, rotation.StatusCode);
-
-        var rotated = (await ReadJsonAsync(rotation))
-            .GetProperty("refresh_token").GetString();
-        Assert.False(string.IsNullOrEmpty(rotated));
-        Assert.NotEqual(original, rotated);
-
-        var replay = await RefreshAsync(original!);
-        var afterReplay = await RefreshAsync(rotated!);
+        var replay = await RefreshAsync(original);
+        var afterReplay = await RefreshAsync(rotated);
 
         Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, afterReplay.StatusCode);
+        AssertCookieCleared(replay);
+    }
+
+    [Fact]
+    public async Task Refresh_JustReplacedToken_StillWorks_AndKeepsBothTabsSignedIn()
+    {
+        await SeedUserAsync(Email, Password);
+        var (_, original) = await LoginAsync();
+
+        // Both tabs reloaded with the same cookie.
+        var tabA = await RefreshAsync(original);
+        var tabB = await RefreshAsync(original);
+
+        Assert.Equal(HttpStatusCode.OK, tabB.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(ReadRefreshToken(tabA))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(ReadRefreshToken(tabB))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Refresh_JustReplacedToken_DoesNotWorkAfterLogout()
+    {
+        await SeedUserAsync(Email, Password);
+        var (_, original) = await LoginAsync();
+        var tabA = ReadRefreshToken(await RefreshAsync(original));
+        var tabB = ReadRefreshToken(await RefreshAsync(original));
+
+        await LogoutAsync(tabA);
+
+        // Signing out ends every token of this login, within the grace period.
+        foreach (var token in new[] { original, tabA, tabB })
+            Assert.Equal(HttpStatusCode.Unauthorized, (await RefreshAsync(token)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("refresh")]
+    [InlineData("logout")]
+    public async Task CookieEndpoints_WithoutTheClientHeader_Return403_AndChangeNothing(string action)
+    {
+        await SeedUserAsync(Email, Password);
+        var (_, refresh) = await LoginAsync();
+
+        var response = await PostWithRefreshCookieAsync(Client, action, refresh, clientHeader: false);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(refresh)).StatusCode);
     }
 
     [Fact]
@@ -157,14 +208,15 @@ public class AuthEndpointsTests : IntegrationTestBase
         var response = await RefreshAsync("not-a-real-token");
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        AssertCookieCleared(response);
     }
 
     [Fact]
-    public async Task Refresh_MissingToken_Returns400()
+    public async Task Refresh_WithoutCookie_Returns401()
     {
-        var response = await RefreshAsync("");
+        var response = await RefreshAsync(null);
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     // ---------- POST /api/auth/logout ----------
@@ -176,11 +228,11 @@ public class AuthEndpointsTests : IntegrationTestBase
         var (_, refresh) = await LoginAsync();
         var logoutTime = Clock.UtcNow.UtcDateTime;
 
-        var logout = await Client.PostAsJsonAsync(
-            "/api/auth/logout", new { refreshToken = refresh });
+        var logout = await LogoutAsync(refresh);
         var refreshAfterLogout = await RefreshAsync(refresh);
 
         Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        AssertCookieCleared(logout);
         Assert.Equal(HttpStatusCode.Unauthorized, refreshAfterLogout.StatusCode);
 
         var revokedAt = await WithDbAsync(db =>
@@ -189,11 +241,22 @@ public class AuthEndpointsTests : IntegrationTestBase
     }
 
     [Fact]
-    public async Task Logout_MissingToken_Returns400()
+    public async Task Logout_OnlyEndsThisLogin()
     {
-        var response = await Client.PostAsJsonAsync(
-            "/api/auth/logout", new { refreshToken = "" });
+        await SeedUserAsync(Email, Password);
+        var (_, laptop) = await LoginAsync();
+        var (_, phone) = await LoginAsync();
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        await LogoutAsync(laptop);
+
+        Assert.Equal(HttpStatusCode.OK, (await RefreshAsync(phone)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Logout_WithoutCookie_Returns204()
+    {
+        var response = await LogoutAsync(null);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 }

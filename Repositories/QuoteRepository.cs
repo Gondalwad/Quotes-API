@@ -21,18 +21,36 @@ public class QuoteRepository : IQuoteRepository
     }
 
     // Same columns, ordering and OFFSET/FETCH paging as the SQL EF Core
-    // generated for the original query, plus an optional search on Author
-    // or Text. @Pattern is NULL (no filter) or an escaped "%term%" pattern
-    // built by BuildSearchPattern. Values are always parameters.
-    public const string GetAllSql = """
-        SELECT [q].[Id], [q].[Author], [q].[CreatedAt], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]
-        FROM [Quotes] AS [q]
-        WHERE @Pattern IS NULL
-           OR [q].[Author] LIKE @Pattern ESCAPE '\'
-           OR [q].[Text] LIKE @Pattern ESCAPE '\'
-        ORDER BY [q].[Id]
-        OFFSET @Offset ROWS FETCH NEXT @Size ROWS ONLY
-        """;
+    // generated for the original query, plus optional filters. Only the
+    // filters in use are added, so each combination gets its own query plan
+    // and an author filter can seek on IX_Quotes_Author. The SQL is built
+    // from fixed fragments only; values are always parameters.
+    public static string BuildGetAllSql(bool filterSearch, bool filterAuthor)
+    {
+        var conditions = new List<string>();
+
+        if (filterAuthor)
+            conditions.Add("[q].[Author] = @Author");
+
+        if (filterSearch)
+        {
+            conditions.Add(
+                @"([q].[Author] LIKE @Pattern ESCAPE '\' " +
+                @"OR [q].[Text] LIKE @Pattern ESCAPE '\')");
+        }
+
+        var where = conditions.Count == 0
+            ? ""
+            : "WHERE " + string.Join(" AND ", conditions);
+
+        return $"""
+            SELECT [q].[Id], [q].[Author], [q].[CreatedAt], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]
+            FROM [Quotes] AS [q]
+            {where}
+            ORDER BY [q].[Id]
+            OFFSET @Offset ROWS FETCH NEXT @Size ROWS ONLY
+            """;
+    }
 
     // A blank search means no filter. Otherwise the term is trimmed and
     // LIKE's special characters (\ % _ [) are escaped so they match
@@ -52,12 +70,13 @@ public class QuoteRepository : IQuoteRepository
     }
 
     // Read with Dapper. Every other operation in this repository still
-    // uses EF Core. page and size are validated by the endpoint
-    // (PaginationValidator) before this is called.
+    // uses EF Core. The endpoint validates every argument before this is
+    // called. A blank search or author means no filter.
     public async Task<List<Quote>> GetAllAsync(
         int page,
         int size,
         string? search,
+        string? author,
         CancellationToken cancellationToken) // cancellation token for async operations
     {
         // The same connection string the DbContext was configured with
@@ -67,13 +86,17 @@ public class QuoteRepository : IQuoteRepository
             ?? throw new InvalidOperationException(
                 "The database connection string is not configured.");
 
+        var pattern = BuildSearchPattern(search);
+        var authorName = string.IsNullOrWhiteSpace(author) ? null : author.Trim();
+
         var command = new CommandDefinition(
-            GetAllSql,
+            BuildGetAllSql(pattern is not null, authorName is not null),
             new
             {
                 Offset = (page - 1) * size,
                 Size = size,
-                Pattern = BuildSearchPattern(search)
+                Pattern = pattern,
+                Author = authorName
             },
             cancellationToken: cancellationToken);
 
@@ -116,16 +139,13 @@ public class QuoteRepository : IQuoteRepository
         int id,
         CancellationToken cancellationToken) // cancellation token for async operations
     {
-        var quote = await _context.Quotes
-            .FirstOrDefaultAsync(
-                q => q.Id == id,
-                cancellationToken);
+        // A single DELETE, without loading the row first.
+        var deleted = await _context.Quotes
+            .Where(q => q.Id == id)
+            .ExecuteDeleteAsync(cancellationToken);
 
-        if (quote is null)
+        if (deleted == 0)
             return false;
-
-        _context.Quotes.Remove(quote);
-        await _context.SaveChangesAsync(cancellationToken);
 
         _logger.LogInformation(
             "Deleted quote with ID {QuoteId}",

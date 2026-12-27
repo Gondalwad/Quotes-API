@@ -11,6 +11,11 @@ namespace QuotesApi.Services;
 
 public class TokenService
 {
+    // Reused by every request and rebuilt only if the configured key
+    // changes. Both objects are safe to share between threads.
+    private static readonly JwtSecurityTokenHandler TokenHandler = new();
+    private static CachedCredentials? _cachedCredentials;
+
     private readonly JwtOptions _jwt;
     private readonly IClock _clock;
 
@@ -26,13 +31,6 @@ public class TokenService
 
     public string GenerateAccessToken(User user)
     {
-        byte[] keyBytes = Convert.FromBase64String(_jwt.SigningKey);
-
-        var securityKey = new SymmetricSecurityKey(keyBytes);
-
-        var credentials = new SigningCredentials(
-            securityKey, SecurityAlgorithms.HmacSha256);
-
         Claim[] claims = new Claim[]
         {
             new Claim(JwtRegisteredClaimNames.Sub,
@@ -54,12 +52,34 @@ public class TokenService
             claims: claims,
             expires: _clock.UtcNow.UtcDateTime
                 .Add(_jwt.AccessTokenLifetime),
-            signingCredentials: credentials);
+            signingCredentials: GetSigningCredentials(_jwt.SigningKey));
 
-        var tokenHandler = new JwtSecurityTokenHandler();
-
-        return tokenHandler.WriteToken(token);
+        return TokenHandler.WriteToken(token);
     }
+
+    // Returns the shared credentials, creating them on first use or when
+    // the configured key has changed.
+    private static SigningCredentials GetSigningCredentials(string signingKey)
+    {
+        // Two requests may both rebuild it after a key change; that is
+        // harmless, since each one uses the credentials for its own key.
+        var cached = Volatile.Read(ref _cachedCredentials);
+
+        if (cached is null || cached.SigningKey != signingKey)
+        {
+            cached = new CachedCredentials(signingKey, new SigningCredentials(
+                new SymmetricSecurityKey(Convert.FromBase64String(signingKey)),
+                SecurityAlgorithms.HmacSha256));
+
+            Volatile.Write(ref _cachedCredentials, cached);
+        }
+
+        return cached.Credentials;
+    }
+
+    // Keeps the key with the credentials, so a key change can be detected.
+    private sealed record CachedCredentials(
+        string SigningKey, SigningCredentials Credentials);
 
     public string GenerateRefreshToken()
     {

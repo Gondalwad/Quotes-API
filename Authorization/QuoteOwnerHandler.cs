@@ -1,36 +1,29 @@
 using Microsoft.AspNetCore.Authorization;
-using QuotesApi.Repositories;
+using QuotesApi.Models;
 
 namespace QuotesApi.Authorization;
 
+// The endpoint has already loaded the quote, so it is passed in as the
+// resource instead of being read from the database again.
 public class QuoteOwnerHandler
-    : AuthorizationHandler<QuoteOwnerRequirement, int>
+    : AuthorizationHandler<QuoteOwnerRequirement, Quote>
 {
-    private readonly IQuoteRepository _repository;
-
-    public QuoteOwnerHandler(IQuoteRepository repository)
-    {
-        _repository = repository;
-    }
-
-    protected override async Task HandleRequirementAsync(
+    protected override Task HandleRequirementAsync(
         AuthorizationHandlerContext context,
         QuoteOwnerRequirement requirement,
-        int quoteId)
+        Quote quote)
     {
-        var quote = await _repository.GetByIdAsync(
-            quoteId, CancellationToken.None);
-
         var userId = context.User.FindFirst("sub")?.Value;
         var issuer = context.User.FindFirst("iss")?.Value;
 
-        if (quote != null &&
-            !string.IsNullOrWhiteSpace(userId) &&
+        if (!string.IsNullOrWhiteSpace(userId) &&
             !string.IsNullOrWhiteSpace(issuer) &&
             quote.OwnerId == userId &&
             quote.OwnerIssuer == issuer)
         {
             context.Succeed(requirement);
         }
+
+        return Task.CompletedTask;
     }
 }
