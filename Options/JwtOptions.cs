@@ -19,4 +19,10 @@ public record JwtOptions
     public TimeSpan AccessTokenLifetime { get; init; }
 
     public TimeSpan RefreshTokenLifetime { get; init; }
+
+    /// <summary>
+    /// How long a refresh token still works after it was replaced. Covers
+    /// tabs that refresh together; keep it short, and use zero to turn it off.
+    /// </summary>
+    public TimeSpan RefreshTokenReuseGrace { get; init; } = TimeSpan.FromSeconds(30);
 }

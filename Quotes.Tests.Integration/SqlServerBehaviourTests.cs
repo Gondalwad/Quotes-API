@@ -78,24 +78,29 @@ public class SqlServerBehaviourTests : IntegrationTestBase
     {
         // Two requests race to rotate the same refresh token. Under SQL
         // Server's READ COMMITTED locking, the conditional ExecuteUpdate in
-        // the refresh endpoint must let exactly one through; the other is
-        // treated as reuse. (In-memory SQLite on one shared connection
-        // can't exercise this.)
+        // the refresh endpoint must let exactly one replace it. The other
+        // falls within the grace period, as when two tabs reload together,
+        // so both stay signed in. (In-memory SQLite on one shared
+        // connection can't exercise this.)
         await SeedUserAsync("user@example.com", "P@ssw0rd!");
-        var login = await ReadJsonAsync(await Client.PostAsJsonAsync(
+        var login = await Client.PostAsJsonAsync(
             "/api/auth/login",
-            new { email = "user@example.com", password = "P@ssw0rd!" }));
-        var refreshToken = login.GetProperty("refresh_token").GetString();
+            new { email = "user@example.com", password = "P@ssw0rd!" });
+        var refreshToken = ReadRefreshToken(login);
 
         using var clientA = Factory.CreateClient();
         using var clientB = Factory.CreateClient();
 
         var results = await Task.WhenAll(
-            clientA.PostAsJsonAsync("/api/auth/refresh", new { refreshToken }),
-            clientB.PostAsJsonAsync("/api/auth/refresh", new { refreshToken }));
+            PostWithRefreshCookieAsync(clientA, "refresh", refreshToken),
+            PostWithRefreshCookieAsync(clientB, "refresh", refreshToken));
 
-        var codes = results.Select(r => r.StatusCode).OrderBy(c => c).ToArray();
+        Assert.All(results, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
 
-        Assert.Equal(new[] { HttpStatusCode.OK, HttpStatusCode.Unauthorized }, codes);
+        // Two different new tokens, but the old one was replaced only once.
+        var newTokens = results.Select(ReadRefreshToken).ToList();
+        Assert.NotEqual(newTokens[0], newTokens[1]);
+        Assert.Equal(1, await WithDbAsync(db =>
+            db.RefreshTokens.CountAsync(t => t.ReplacedByToken != null)));
     }
 }
