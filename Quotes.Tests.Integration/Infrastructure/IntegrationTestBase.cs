@@ -6,7 +6,9 @@ using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using QuotesApi.Data;
+using QuotesApi.Extensions;
 using QuotesApi.Models;
+using QuotesApi.Services;
 
 namespace Quotes.Tests.Integration.Infrastructure;
 
@@ -199,6 +201,33 @@ public abstract class IntegrationTestBase : IAsyncLifetime
 
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         return body.GetProperty("id").GetInt32();
+    }
+
+    /// <summary>The Set-Cookie header for the refresh token.</summary>
+    protected static string RefreshCookieHeader(HttpResponseMessage response) =>
+        Assert.Single(response.Headers.GetValues("Set-Cookie"),
+            c => c.StartsWith(RefreshTokenCookie.Name + "="));
+
+    /// <summary>The refresh token that a response stores in its cookie.</summary>
+    protected static string ReadRefreshToken(HttpResponseMessage response) =>
+        Uri.UnescapeDataString(
+            RefreshCookieHeader(response).Split(';')[0].Split('=', 2)[1]);
+
+    /// <summary>
+    /// Posts to refresh or logout as the UI does. The test client does not
+    /// keep Secure cookies over http, so the cookie is added by hand.
+    /// </summary>
+    protected static async Task<HttpResponseMessage> PostWithRefreshCookieAsync(
+        HttpClient client, string action, string? refreshToken, bool clientHeader = true)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/auth/{action}");
+
+        if (refreshToken is not null)
+            request.Headers.Add("Cookie", $"{RefreshTokenCookie.Name}={Uri.EscapeDataString(refreshToken)}");
+        if (clientHeader)
+            request.Headers.Add(ClientHeaderFilter.HeaderName, "QuoteUI");
+
+        return await client.SendAsync(request);
     }
 
     protected static async Task<JsonElement> ReadJsonAsync(

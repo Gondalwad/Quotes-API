@@ -45,6 +45,9 @@ public static class InfrastructureExtensions
         services.AddSingleton<IClock, SystemClock>(); // added singledton for IClock and SystemClock
         services.AddScoped<TokenService>();
         services.AddScoped<RefreshTokenValidator>();
+        services.AddScoped<RefreshTokenCookie>();
+        services.Configure<RefreshCookieOptions>(
+            configuration.GetSection(RefreshCookieOptions.SectionName));
         // Deletes old refresh tokens in the background, once a day.
         services.AddScoped<RefreshTokenCleanup>();
         services.AddHostedService<RefreshTokenCleanupService>();
@@ -62,6 +65,9 @@ public static class InfrastructureExtensions
             .Validate(o => o.AccessTokenLifetime > TimeSpan.Zero &&
                            o.RefreshTokenLifetime > TimeSpan.Zero,
                 "Jwt token lifetimes must be positive.")
+            .Validate(o => o.RefreshTokenReuseGrace >= TimeSpan.Zero &&
+                           o.RefreshTokenReuseGrace <= TimeSpan.FromMinutes(5),
+                "Jwt:RefreshTokenReuseGrace must be between 0 and 5 minutes.")
             .ValidateOnStart();
 
     var tenantId = configuration["Entra:TenantId"];

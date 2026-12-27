@@ -65,9 +65,9 @@ public class RateLimitTests : IntegrationTestBase
     {
         using var client = CreateLimitedClient();
 
-        // An empty body is refused with 400, but still counts.
+        // Refused (nothing useful was sent), but the attempts still count.
         for (var i = 0; i < 2; i++)
-            Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(client, action, new { })).StatusCode);
+            Assert.NotEqual(Limited, (await PostAsync(client, action, new { })).StatusCode);
 
         var response = await PostAsync(client, action, new { });
 
@@ -85,7 +85,8 @@ public class RateLimitTests : IntegrationTestBase
             await LoginAsync(client);
 
         Assert.Equal(Limited, await LoginAsync(client));
-        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(client, "refresh", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await PostWithRefreshCookieAsync(client, "refresh", null)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/quotes")).StatusCode);
     }
 
