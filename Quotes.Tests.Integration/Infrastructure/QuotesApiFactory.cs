@@ -12,15 +12,17 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using QuotesApi.Data;
+using QuotesApi.Emailer;
 using QuotesApi.Extensions;
 
 namespace Quotes.Tests.Integration.Infrastructure;
 
 /// <summary>
-/// Boots the real QuotesApi in-memory. Only two things are swapped:
+/// Boots the real QuotesApi in-memory. Only three things are swapped:
 ///   1. QuotesDbContext -> a real SQL Server 2022 database
 ///                         (Testcontainers; one fresh database per factory)
 ///   2. IClock          -> FakeClock
+///   3. IEmailSender    -> FakeEmailSender
 /// Everything else (auth, policies, middleware, endpoints) is the
 /// production pipeline. Program.cs runs MigrateAsync on startup, which
 /// creates the database and applies the app's SQL Server migrations.
@@ -43,6 +45,8 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
     public FakeClock Clock { get; } = new();
+
+    public FakeEmailSender Emails { get; } = new();
 
     // Matches the Entra:TenantId / Entra:ClientId values configured below.
     public static readonly string EntraIssuer =
@@ -72,6 +76,9 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
 
             services.RemoveAll<IClock>();
             services.AddSingleton<IClock>(Clock);
+
+            services.RemoveAll<IEmailSender>();
+            services.AddSingleton<IEmailSender>(Emails);
 
             // Give the Entra scheme its signing keys directly instead of
             // fetching them from login.microsoftonline.com. The app's

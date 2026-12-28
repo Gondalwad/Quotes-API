@@ -67,6 +67,16 @@ module quotesApiIdentity 'br/public:avm/res/managed-identity/user-assigned-ident
   }
 }
 
+// Sends the welcome email
+module email './modules/email.bicep' = {
+  name: 'email'
+  params: {
+    namePrefix: 'quotes-${resourceToken}'
+    apiPrincipalId: quotesApiIdentity.outputs.principalId
+    tags: tags
+  }
+}
+
 // Fetch the existing container image
 module quotesApiFetchLatestImage './modules/fetch-container-image.bicep' = {
   name: 'quotesApi-fetch-image'
@@ -130,6 +140,22 @@ module quotesApi 'br/public:avm/res/app/container-app:0.8.0' = {
           {
             name: 'Jwt__SigningKey'
             secretRef: 'jwt-signing-key'
+          }
+          {
+            name: 'Email__Provider'
+            value: 'Acs'
+          }
+          {
+            name: 'Email__AcsEndpoint'
+            value: email.outputs.endpoint
+          }
+          {
+            name: 'Email__SenderAddress'
+            value: email.outputs.senderAddress
+          }
+          {
+            name: 'Email__AppUrl'
+            value: 'https://mango-bush-05c169900.8.azurestaticapps.net'
           }
         ]
       }

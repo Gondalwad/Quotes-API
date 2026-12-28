@@ -7,6 +7,9 @@ using Microsoft.EntityFrameworkCore;
 using QuotesApi.Observability;
 using System.Text;
 using QuotesApi.Validators;
+using QuotesApi.Emailer;
+using QuotesApi.Emailer.Html;
+using QuotesApi.Emailer.Html.Bodies;
 namespace QuotesApi.Extensions;
 
 public static class AuthEndpointExtensions
@@ -42,6 +45,9 @@ public static class AuthEndpointExtensions
     private static async Task<IResult> RegisterUser(
         RegisterUserRequest request,
         QuotesDbContext context,
+        EmailQueue emailQueue,
+        IOptions<EmailOptions> emailOptions,
+        ILogger<EmailQueue> logger,
         CancellationToken cancellationToken)
     {
         // check if request body is provided
@@ -109,6 +115,19 @@ public static class AuthEndpointExtensions
         {
             return Results.Conflict(
                 "A user with this email already exists.");
+        }
+
+        // Only queued here; EmailWorker sends it, so a slow or failing email
+        // service cannot delay or break registration.
+        var welcome = EmailTemplate.Build(
+            user.Email,
+            new AccountCreatedBody(user.Email, emailOptions.Value.AppUrl));
+
+        if (!emailQueue.TryEnqueue(welcome))
+        {
+            logger.LogWarning(
+                "Welcome email for user {UserId} dropped: the queue is full or closed",
+                user.Id);
         }
 
         // return the new user's id and email .

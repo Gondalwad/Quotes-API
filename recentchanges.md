@@ -2,6 +2,20 @@
 
 Newest first. For how the API works now, see the [README](README.md).
 
+## 28 December 2026
+
+### Welcome email
+
+- **Before:** nothing was sent after registering.
+- **Now:** a new user gets a welcome email. `POST /api/auth/register` works as before, with the same responses.
+- **Sent in the background:** registration only adds the email to a queue. `EmailWorker`, a `BackgroundService`, sends it, so a slow or failing email service cannot delay or break registration.
+- **Retries:** each email is tried 3 times, then logged and dropped.
+- **Graceful shutdown:** queued emails are still sent, for up to 15 seconds. Then the cancellation token stops the worker and the number of unsent emails is logged.
+- **Can be lost:** the queue is in memory, so a crash loses the emails in it.
+- **Templates:** all emails share a header and footer. A new email only needs a new class in `Emailer/Html/Bodies/`.
+- **Off by default:** production sends nothing until the `Email` settings are set. See "Email" in the [README](README.md#email).
+- **Design:** [Emailer/WHY.md](Emailer/WHY.md) compares `IHostedService`, `BackgroundService` and Hangfire.
+
 ## 27 December 2026
 
 ### Refresh token in an HttpOnly cookie

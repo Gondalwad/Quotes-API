@@ -56,7 +56,7 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), a SQL Server 
 | `DELETE /api/collections/{id}` | The collection's owner | Delete a collection |
 | `POST /api/collections/{id}/items` | The collection's owner | Add a quote to it (at most 50) |
 | `DELETE /api/collections/{id}/items/{quoteId}` | The collection's owner | Remove a quote from it |
-| `POST /api/auth/register` | Anyone | Create an account |
+| `POST /api/auth/register` | Anyone | Create an account and send a welcome email |
 | `POST /api/auth/login` | Anyone | Sign in |
 | `POST /api/auth/refresh` | Refresh cookie | Get a new access token |
 | `POST /api/auth/logout` | Anyone | Sign out |
@@ -103,11 +103,46 @@ Set these in `appsettings.json`, user secrets or environment variables (`Jwt__Si
 | `RefreshCookie:SameSite` | `None` | See below |
 | `RefreshCookie:Partitioned` | `true` | See below |
 | `RateLimiting:Login`, `Register`, `Refresh` | 60, 20, 120 a minute | Limits per IP address |
+| `Email:Provider` | `None` | `None`, `Smtp` (local test inbox) or `Acs` (Azure). See [Email](#email) |
+| `Email:SenderAddress`, `Email:AcsEndpoint` | empty | Required for `Acs` |
+| `Email:AppUrl` | empty | The UI's address, for the button in the email |
 | `Gateway:Required` | `false` | `true` in production: only the gateway may call `/api` |
 | `KeyVault:VaultUri` | empty | Reads settings from Azure Key Vault when set |
 | `ApplicationInsights:ConnectionString` | empty | Sends logs and traces to Azure when set |
 
 **Moving to a custom domain:** the UI and the gateway are on different sites today, so some browsers may block the refresh cookie. When both are under one domain, such as `app.example.com` and `api.example.com`, set `RefreshCookie:SameSite` to `Strict` and `RefreshCookie:Partitioned` to `false`.
+
+## Email
+
+New users get a welcome email, sent in the background. [Emailer/WHY.md](Emailer/WHY.md) explains how and why.
+
+**Locally**, emails go to [Mailpit](https://mailpit.axllent.org), a test inbox that delivers nothing to real people. Start it, register a user and open `http://localhost:8025`:
+
+```bash
+docker run --rm -p 1025:1025 -p 8025:8025 axllent/mailpit
+```
+
+Without Mailpit everything else still works, but each registration logs failed attempts. To avoid that, set `Email:Provider` to `None`.
+
+**In Azure**, email stays off until you do this once:
+
+1. Create the email resources and let the API's managed identity use them. This changes nothing else:
+
+   ```bash
+   az deployment group create -g <resource group> -f infra/modules/email.bicep \
+     -p namePrefix=<unique name> apiPrincipalId=<principal ID of the API's managed identity> \
+     --query properties.outputs
+   ```
+
+2. Set the two outputs on the container app:
+
+   ```bash
+   az containerapp update -n quotes-api -g <resource group> --set-env-vars \
+     Email__Provider=Acs Email__AcsEndpoint=<endpoint> \
+     Email__SenderAddress=<senderAddress> Email__AppUrl=<UI address>
+   ```
+
+The free `azurecomm.net` sender address has a low sending limit. A higher one needs your own domain.
 
 ## Tests
 
@@ -134,6 +169,7 @@ Every push to `main` runs the tests and then waits for approval in the `producti
 | `Repositories/`, `Data/` | Database access: EF Core, and Dapper for the quote list |
 | `Models/` | Quote, collection, user and refresh token |
 | `Service/` | Tokens, the refresh cookie and token cleanup |
+| `Emailer/` | Email templates, queue, background worker and senders |
 | `Validators/` | Input rules |
 | `Middleware/`, `Authorization/` | Gateway check, error handling and ownership rules |
 | `Migrations/`, `scripts/sql/` | Database changes: EF Core, and scripts for Azure SQL |
