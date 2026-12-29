@@ -14,15 +14,18 @@ using Microsoft.Extensions.Hosting;
 using QuotesApi.Data;
 using QuotesApi.Emailer;
 using QuotesApi.Extensions;
+using QuotesApi.Messaging;
 
 namespace Quotes.Tests.Integration.Infrastructure;
 
 /// <summary>
-/// Boots the real QuotesApi in-memory. Only three things are swapped:
+/// Boots the real QuotesApi in-memory. Only four things are swapped:
 ///   1. QuotesDbContext -> a real SQL Server 2022 database
 ///                         (Testcontainers; one fresh database per factory)
 ///   2. IClock          -> FakeClock
 ///   3. IEmailSender    -> FakeEmailSender
+///   4. The Service Bus publisher -> FakeUserRegisteredPublisher, unless
+///                         the test supplies "ServiceBus" settings
 /// Everything else (auth, policies, middleware, endpoints) is the
 /// production pipeline. Program.cs runs MigrateAsync on startup, which
 /// creates the database and applies the app's SQL Server migrations.
@@ -33,9 +36,13 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
     public const string Audience = "QuotesApi";
 
     private readonly string _connectionString;
+    private readonly IReadOnlyDictionary<string, string?>? _serviceBusSettings;
 
-    public QuotesApiFactory(string connectionString)
+    public QuotesApiFactory(
+        string connectionString,
+        IReadOnlyDictionary<string, string?>? serviceBusSettings = null)
     {
+        _serviceBusSettings = serviceBusSettings;
         _connectionString = connectionString;
     }
 
@@ -47,6 +54,8 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
     public FakeClock Clock { get; } = new();
 
     public FakeEmailSender Emails { get; } = new();
+
+    public FakeUserRegisteredPublisher Events { get; } = new();
 
     // Matches the Entra:TenantId / Entra:ClientId values configured below.
     public static readonly string EntraIssuer =
@@ -79,6 +88,12 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
 
             services.RemoveAll<IEmailSender>();
             services.AddSingleton<IEmailSender>(Emails);
+
+            if (_serviceBusSettings is null)
+            {
+                services.RemoveAll<IUserRegisteredPublisher>();
+                services.AddSingleton<IUserRegisteredPublisher>(Events);
+            }
 
             // Give the Entra scheme its signing keys directly instead of
             // fetching them from login.microsoftonline.com. The app's
@@ -116,6 +131,9 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
                 ["Entra:TenantId"] = Guid.Empty.ToString(),
                 ["Entra:ClientId"] = Guid.Empty.ToString()
             });
+
+            if (_serviceBusSettings is not null)
+                config.AddInMemoryCollection(_serviceBusSettings);
         });
 
         return base.CreateHost(builder);

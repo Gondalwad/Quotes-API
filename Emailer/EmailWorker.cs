@@ -1,114 +1,42 @@
+using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Options;
+using QuotesApi.Data;
+using QuotesApi.Emailer.Html;
+using QuotesApi.Emailer.Html.Bodies;
+using QuotesApi.Messaging;
 
 namespace QuotesApi.Emailer;
 
 /// <summary>
-/// Drains EmailQueue, one email at a time, away from the request thread.
-///
-/// Shutdown has two steps. First the queue is closed and the emails in it
-/// are still sent. If that takes too long, stoppingToken is cancelled, which
-/// stops the send in progress. The web server stops before this service, so
-/// no request can add an email in between.
+/// Sends the welcome email for each registration. If the app crashes after
+/// sending but before saving the idempotency record, that one email is sent
+/// again: an email and a database cannot share a transaction.
 /// </summary>
-public sealed class EmailWorker : BackgroundService
+public sealed class EmailWorker(
+    ServiceBusClient client,
+    IOptions<ServiceBusOptions> options,
+    IServiceScopeFactory scopeFactory,
+    IEmailSender sender,
+    IOptions<EmailOptions> emailOptions,
+    ILogger<EmailWorker> logger)
+    : UserRegisteredWorker(client, options, scopeFactory, logger)
 {
-    public const int MaxAttempts = 3;
+    // Below the 30 seconds that a duplicate waits for this transaction.
+    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(20);
 
-    // One unresponsive call must not hold up the emails behind it.
-    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(30);
+    protected override string SubscriptionName { get; } = options.Value.EmailSubscription;
 
-    private readonly EmailQueue _queue;
-    private readonly IEmailSender _sender;
-    private readonly EmailOptions _options;
-    private readonly ILogger<EmailWorker> _logger;
-
-    public EmailWorker(
-        EmailQueue queue,
-        IEmailSender sender,
-        IOptions<EmailOptions> options,
-        ILogger<EmailWorker> logger)
+    protected override async Task HandleAsync(
+        UserRegistered registered, QuotesDbContext context, CancellationToken cancellationToken)
     {
-        _queue = queue;
-        _sender = sender;
-        _options = options.Value;
-        _logger = logger;
-    }
+        var welcome = EmailTemplate.Build(
+            registered.Email,
+            new AccountCreatedBody(registered.Email, emailOptions.Value.AppUrl));
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        var sending = false;
+        using var timeout = CancellationTokenSource
+            .CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(SendTimeout);
 
-        try
-        {
-            await foreach (var message in _queue.ReadAllAsync(stoppingToken))
-            {
-                sending = true;
-                await SendWithRetriesAsync(message, stoppingToken);
-                sending = false;
-            }
-        }
-        catch (Exception) when (stoppingToken.IsCancellationRequested)
-        {
-            var unsent = _queue.Count + (sending ? 1 : 0);
-
-            if (unsent > 0)
-            {
-                _logger.LogWarning(
-                    "Shutdown time ran out: {Count} queued email(s) not sent", unsent);
-            }
-        }
-    }
-
-    public override async Task StopAsync(CancellationToken cancellationToken)
-    {
-        // Step 1: accept nothing new, and let ExecuteAsync empty the queue.
-        _queue.Complete();
-
-        if (ExecuteTask is { } running)
-        {
-            // cancellationToken means the host itself has run out of time.
-            await Task.WhenAny(
-                running,
-                Task.Delay(_options.ShutdownDrainTimeout, cancellationToken));
-        }
-
-        // Step 2: cancels stoppingToken and waits for ExecuteAsync to end.
-        await base.StopAsync(cancellationToken);
-    }
-
-    // A failed email is logged and dropped, so it cannot block the others.
-    // Addresses are personal data and stay out of our log messages.
-    private async Task SendWithRetriesAsync(
-        EmailMessage message, CancellationToken stoppingToken)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            try
-            {
-                using var timeout = CancellationTokenSource
-                    .CreateLinkedTokenSource(stoppingToken);
-                timeout.CancelAfter(SendTimeout);
-
-                await _sender.SendAsync(message, timeout.Token);
-                return;
-            }
-            // During a shutdown the exception goes to ExecuteAsync instead.
-            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
-            {
-                if (attempt == MaxAttempts)
-                {
-                    _logger.LogError(ex,
-                        "Email '{Subject}' not sent after {Attempts} attempts",
-                        message.Subject, attempt);
-                    return;
-                }
-
-                _logger.LogWarning(ex,
-                    "Email '{Subject}' failed on attempt {Attempt}, trying again",
-                    message.Subject, attempt);
-            }
-
-            await Task.Delay(_options.RetryDelay * attempt, stoppingToken);
-        }
+        await sender.SendAsync(welcome, timeout.Token);
     }
 }

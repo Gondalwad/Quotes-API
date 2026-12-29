@@ -2,6 +2,21 @@
 
 Newest first. For how the API works now, see the [README](README.md).
 
+## 29 December 2026
+
+### Registration events on Azure Service Bus
+
+- **Before:** registration put the welcome email in an in-memory queue, and a crash lost what was in it.
+- **Now:** registration publishes a `UserRegistered` event to the `user-registered` topic. `EmailWorker` sends the email and the new `AuditWorker` stores the registration in `RegistrationAudits`.
+- **Competing consumers:** 2 per subscription in each app instance (`ServiceBus:ConsumersPerSubscription`).
+- **No double handling:** each handled `MessageId` is stored in `ProcessedMessages`, in the same transaction as the work.
+- **Dead-letter queue:** an unreadable message goes there at once. A message that keeps failing goes there after 5 deliveries.
+- **Graceful shutdown:** current messages get 10 seconds per worker to finish. Unfinished ones are delivered again.
+- **Can be lost:** an event is lost if Service Bus is down just after the account is saved. Registration still succeeds, and the error is logged.
+- **Before deploying:** run `scripts/sql/add-service-bus-tables.sql` on Azure SQL. Without a namespace nothing is published and no welcome email is sent.
+- **Removed settings:** `Email:RetryDelay` and `Email:ShutdownDrainTimeout`. Their replacements are in the `ServiceBus` section.
+- **Design:** [Messaging/WHY.md](Messaging/WHY.md).
+
 ## 28 December 2026
 
 ### Welcome email

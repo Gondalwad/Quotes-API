@@ -7,9 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using QuotesApi.Observability;
 using System.Text;
 using QuotesApi.Validators;
-using QuotesApi.Emailer;
-using QuotesApi.Emailer.Html;
-using QuotesApi.Emailer.Html.Bodies;
+using QuotesApi.Messaging;
 namespace QuotesApi.Extensions;
 
 public static class AuthEndpointExtensions
@@ -18,6 +16,8 @@ public static class AuthEndpointExtensions
     // wrong password and response time doesn't reveal who has an account.
     private static readonly string UnknownUserHash =
         BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString());
+
+    private static readonly TimeSpan PublishTimeout = TimeSpan.FromSeconds(5);
 
     public static WebApplication MapAuthEndpoints(
         this WebApplication app)
@@ -45,9 +45,9 @@ public static class AuthEndpointExtensions
     private static async Task<IResult> RegisterUser(
         RegisterUserRequest request,
         QuotesDbContext context,
-        EmailQueue emailQueue,
-        IOptions<EmailOptions> emailOptions,
-        ILogger<EmailQueue> logger,
+        IUserRegisteredPublisher publisher,
+        IClock clock,
+        ILogger<UserRegistered> logger,
         CancellationToken cancellationToken)
     {
         // check if request body is provided
@@ -111,23 +111,31 @@ public static class AuthEndpointExtensions
         {
             await context.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException ex) when (IsUniqueKeyViolation(ex))
+        catch (DbUpdateException ex) when (ex.IsUniqueKeyViolation())
         {
             return Results.Conflict(
                 "A user with this email already exists.");
         }
 
-        // Only queued here; EmailWorker sends it, so a slow or failing email
-        // service cannot delay or break registration.
-        var welcome = EmailTemplate.Build(
-            user.Email,
-            new AccountCreatedBody(user.Email, emailOptions.Value.AppUrl));
-
-        if (!emailQueue.TryEnqueue(welcome))
+        // EmailWorker and AuditWorker react to this event. The account is
+        // already saved, so a Service Bus problem must not fail the request,
+        // and a client that disconnects must not stop the event.
+        try
+        {
+            using var timeout = new CancellationTokenSource(PublishTimeout);
+            await publisher.PublishAsync(
+                new UserRegistered(user.Id, user.Email, clock.UtcNow), timeout.Token);
+        }
+        catch (OperationCanceledException)
         {
             logger.LogWarning(
-                "Welcome email for user {UserId} dropped: the queue is full or closed",
+                "Service Bus is slow: the registration event for user {UserId} is still being sent",
                 user.Id);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex,
+                "The registration event for user {UserId} was not published", user.Id);
         }
 
         // return the new user's id and email .
@@ -411,11 +419,6 @@ public static class AuthEndpointExtensions
     }
 
     // 2601: duplicate key in a unique index; 2627: unique constraint.
-    private static bool IsUniqueKeyViolation(DbUpdateException ex) =>
-        ex.InnerException is Microsoft.Data.SqlClient.SqlException
-        {
-            Number: 2601 or 2627
-        };
 }
 
 public record LoginRequest(string Email, string Password);

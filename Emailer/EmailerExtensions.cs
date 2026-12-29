@@ -18,14 +18,9 @@ public static class EmailerExtensions
                 "Email: Acs needs an https AcsEndpoint; Smtp needs SmtpHost and SmtpPort.")
             .Validate(o => o.HasValidAppUrl,
                 "Email:AppUrl must be empty or an http(s) address.")
-            .Validate(o => o.HasValidTimes,
-                "Email:RetryDelay must be 0 to 5 minutes and " +
-                "Email:ShutdownDrainTimeout 0 to 25 seconds.")
             .ValidateOnStart();
 
-        services.AddSingleton<EmailQueue>();
         services.AddSingleton(CreateSender);
-        services.AddHostedService<EmailWorker>();
 
         return services;
     }
@@ -46,7 +41,7 @@ public static class EmailerExtensions
     private static EmailClient CreateAcsClient(EmailOptions options)
     {
         var clientOptions = new EmailClientOptions();
-        // EmailWorker does the retries, so they are all in one place.
+        // Service Bus does the retries, so they are all in one place.
         clientOptions.Retry.MaxRetries = 0;
 
         // The managed identity in Azure, or your "az login" locally.

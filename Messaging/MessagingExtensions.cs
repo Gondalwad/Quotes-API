@@ -1,0 +1,52 @@
+using Azure.Identity;
+using Azure.Messaging.ServiceBus;
+using Microsoft.Extensions.Options;
+using QuotesApi.Emailer;
+
+namespace QuotesApi.Messaging;
+
+public static class MessagingExtensions
+{
+    public static IServiceCollection AddMessaging(
+        this IServiceCollection services, IConfiguration configuration)
+    {
+        var section = configuration.GetSection(ServiceBusOptions.SectionName);
+
+        services.AddOptions<ServiceBusOptions>()
+            .Bind(section)
+            .Validate(o => o.HasOneConnection,
+                "ServiceBus: set FullyQualifiedNamespace or ConnectionString, not both.")
+            .Validate(o => o.HasValidNamespace,
+                "ServiceBus:FullyQualifiedNamespace must be a host name such as " +
+                "my-namespace.servicebus.windows.net.")
+            .Validate(o => o.HasValidLimits,
+                "ServiceBus: ConsumersPerSubscription must be 1 to 20, RetryDelay 0 to " +
+                "30 seconds and ShutdownTimeout 0 to 12 seconds.")
+            .ValidateOnStart();
+
+        // Without Service Bus the API still works; events are only logged.
+        if (!(section.Get<ServiceBusOptions>() ?? new()).IsEnabled)
+        {
+            services.AddSingleton<IUserRegisteredPublisher, NullUserRegisteredPublisher>();
+            return services;
+        }
+
+        services.AddSingleton(CreateClient);
+        services.AddSingleton<IUserRegisteredPublisher, UserRegisteredPublisher>();
+        services.AddHostedService<EmailWorker>();
+        services.AddHostedService<AuditWorker>();
+
+        return services;
+    }
+
+    private static ServiceBusClient CreateClient(IServiceProvider services)
+    {
+        var options = services.GetRequiredService<IOptions<ServiceBusOptions>>().Value;
+
+        // The managed identity in Azure, or your "az login" locally.
+        return options.ConnectionString.Length > 0
+            ? new ServiceBusClient(options.ConnectionString)
+            : new ServiceBusClient(
+                options.FullyQualifiedNamespace, new DefaultAzureCredential());
+    }
+}

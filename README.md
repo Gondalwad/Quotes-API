@@ -56,7 +56,7 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), a SQL Server 
 | `DELETE /api/collections/{id}` | The collection's owner | Delete a collection |
 | `POST /api/collections/{id}/items` | The collection's owner | Add a quote to it (at most 50) |
 | `DELETE /api/collections/{id}/items/{quoteId}` | The collection's owner | Remove a quote from it |
-| `POST /api/auth/register` | Anyone | Create an account and send a welcome email |
+| `POST /api/auth/register` | Anyone | Create an account and publish a registration event |
 | `POST /api/auth/login` | Anyone | Sign in |
 | `POST /api/auth/refresh` | Refresh cookie | Get a new access token |
 | `POST /api/auth/logout` | Anyone | Sign out |
@@ -106,15 +106,50 @@ Set these in `appsettings.json`, user secrets or environment variables (`Jwt__Si
 | `Email:Provider` | `None` | `None`, `Smtp` (local test inbox) or `Acs` (Azure). See [Email](#email) |
 | `Email:SenderAddress`, `Email:AcsEndpoint` | empty | Required for `Acs` |
 | `Email:AppUrl` | empty | The UI's address, for the button in the email |
+| `ServiceBus:FullyQualifiedNamespace` | empty | Turns on registration events, the welcome email and the audit. See [Service Bus](#service-bus) |
+| `ServiceBus:ConsumersPerSubscription` | 2 | Competing consumers per subscription, in each app instance |
 | `Gateway:Required` | `false` | `true` in production: only the gateway may call `/api` |
 | `KeyVault:VaultUri` | empty | Reads settings from Azure Key Vault when set |
 | `ApplicationInsights:ConnectionString` | empty | Sends logs and traces to Azure when set |
 
 **Moving to a custom domain:** the UI and the gateway are on different sites today, so some browsers may block the refresh cookie. When both are under one domain, such as `app.example.com` and `api.example.com`, set `RefreshCookie:SameSite` to `Strict` and `RefreshCookie:Partitioned` to `false`.
 
+## Service Bus
+
+Registering publishes a `UserRegistered` event to the `user-registered` topic. Two workers in the API read it, each from its own subscription. [Messaging/WHY.md](Messaging/WHY.md) explains the design.
+
+| Subscription | Worker | Does |
+|---|---|---|
+| `email-notification` | `EmailWorker` | Sends the welcome email |
+| `audit-events` | `AuditWorker` | Adds a row to `RegistrationAudits` |
+
+Without a namespace the API still works, but no events, emails or audit rows are created.
+
+**Before the first use** on Azure SQL, run [add-service-bus-tables.sql](scripts/sql/add-service-bus-tables.sql).
+
+**Create the namespace** (Standard tier, which has an hourly price even when idle) and give yourself access through `az login`:
+
+```powershell
+./scripts/servicebus/create-namespace.ps1 -ResourceGroup <resource group> -Name <unique name>
+```
+
+For the container app, add `-ManagedIdentityPrincipalId <principal ID>` and set `ServiceBus__FullyQualifiedNamespace` on the app. There is no connection string: the namespace accepts only Entra identities.
+
+**See it work** while the API runs with `ServiceBus:FullyQualifiedNamespace` set:
+
+```bash
+cd scripts/servicebus
+dotnet run demo.cs <name>.servicebus.windows.net duplicate <userId> <email>  # skipped if that user's event was handled
+dotnet run demo.cs <name>.servicebus.windows.net poison                      # goes to both dead-letter queues
+dotnet run demo.cs <name>.servicebus.windows.net failing                     # email fails 5 times, then its dead-letter queue
+dotnet run demo.cs <name>.servicebus.windows.net dlq                         # shows them
+```
+
+**Delete it** with `delete-namespace.ps1` and the same two parameters. That also deletes every message in it.
+
 ## Email
 
-New users get a welcome email, sent in the background. [Emailer/WHY.md](Emailer/WHY.md) explains how and why.
+New users get a welcome email, sent by `EmailWorker` when it receives the registration event. It needs [Service Bus](#service-bus).
 
 **Locally**, emails go to [Mailpit](https://mailpit.axllent.org), a test inbox that delivers nothing to real people. Start it, register a user and open `http://localhost:8025`:
 
@@ -122,7 +157,7 @@ New users get a welcome email, sent in the background. [Emailer/WHY.md](Emailer/
 docker run --rm -p 1025:1025 -p 8025:8025 axllent/mailpit
 ```
 
-Without Mailpit everything else still works, but each registration logs failed attempts. To avoid that, set `Email:Provider` to `None`.
+Without Mailpit everything else still works, but each email fails 5 times and lands in the dead-letter queue. To avoid that, set `Email:Provider` to `None`.
 
 **In Azure**, email stays off until you do this once:
 
@@ -151,7 +186,7 @@ dotnet test Quotes.Tests.Unit         # seconds
 dotnet test Quotes.Tests.Integration  # several minutes, needs Docker
 ```
 
-The integration tests run the real API against SQL Server 2022 in Docker, with a new database for every test. GitHub also requires 80% line coverage.
+The integration tests run the real API against SQL Server 2022 in Docker, with a new database for every test. The Service Bus tests use Microsoft's emulator, also in Docker. GitHub also requires 80% line coverage.
 
 ## Deployment
 
@@ -169,7 +204,8 @@ Every push to `main` runs the tests and then waits for approval in the `producti
 | `Repositories/`, `Data/` | Database access: EF Core, and Dapper for the quote list |
 | `Models/` | Quote, collection, user and refresh token |
 | `Service/` | Tokens, the refresh cookie and token cleanup |
-| `Emailer/` | Email templates, queue, background worker and senders |
+| `Messaging/` | Service Bus: the registration event, publisher, shared consumer and audit worker |
+| `Emailer/` | Email templates, email worker and senders |
 | `Validators/` | Input rules |
 | `Middleware/`, `Authorization/` | Gateway check, error handling and ownership rules |
 | `Migrations/`, `scripts/sql/` | Database changes: EF Core, and scripts for Azure SQL |

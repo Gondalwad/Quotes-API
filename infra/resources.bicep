@@ -77,6 +77,17 @@ module email './modules/email.bicep' = {
   }
 }
 
+// Carries registration events to the email and audit workers
+module serviceBus './modules/servicebus.bicep' = {
+  name: 'servicebus'
+  params: {
+    namespaceName: 'sb-quotes-${resourceToken}'
+    principalId: quotesApiIdentity.outputs.principalId
+    location: location
+    tags: tags
+  }
+}
+
 // Fetch the existing container image
 module quotesApiFetchLatestImage './modules/fetch-container-image.bicep' = {
   name: 'quotesApi-fetch-image'
@@ -140,6 +151,10 @@ module quotesApi 'br/public:avm/res/app/container-app:0.8.0' = {
           {
             name: 'Jwt__SigningKey'
             secretRef: 'jwt-signing-key'
+          }
+          {
+            name: 'ServiceBus__FullyQualifiedNamespace'
+            value: serviceBus.outputs.fullyQualifiedNamespace
           }
           {
             name: 'Email__Provider'

@@ -92,7 +92,6 @@ public class EmailSenderTests
     [InlineData("Provider=Acs;AcsEndpoint=https://example.com")]               // no sender
     [InlineData("Provider=Smtp;SenderAddress=quotes@example.com;SmtpPort=0")]
     [InlineData("AppUrl=javascript:alert(1)")]
-    [InlineData("ShutdownDrainTimeout=00:01:00")]                              // over the host's limit
     public void WrongSettings_AreRejected(string settings)
     {
         using var services = CreateServices(settings.Split(';')
