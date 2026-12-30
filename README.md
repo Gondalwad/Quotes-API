@@ -116,7 +116,7 @@ Set these in `appsettings.json`, user secrets or environment variables (`Jwt__Si
 
 ## Service Bus
 
-Registering publishes a `UserRegistered` event to the `user-registered` topic. Two workers in the API read it, each from its own subscription. [Messaging/WHY.md](Messaging/WHY.md) explains the design.
+Registering saves a `UserRegistered` event in the `OutboxMessages` table, together with the user. `OutboxRelay` then publishes it to the `user-registered` topic. Two workers in the API read it, each from its own subscription. [Messaging/WHY.md](Messaging/WHY.md) explains the design.
 
 | Subscription | Worker | Does |
 |---|---|---|
@@ -127,25 +127,14 @@ Without a namespace the API still works, but no events, emails or audit rows are
 
 **Before the first use** on Azure SQL, run [add-service-bus-tables.sql](scripts/sql/add-service-bus-tables.sql).
 
-**Create the namespace** (Standard tier, which has an hourly price even when idle) and give yourself access through `az login`:
-
-```powershell
-./scripts/servicebus/create-namespace.ps1 -ResourceGroup <resource group> -Name <unique name>
-```
-
-For the container app, add `-ManagedIdentityPrincipalId <principal ID>` and set `ServiceBus__FullyQualifiedNamespace` on the app. There is no connection string: the namespace accepts only Entra identities.
-
-**See it work** while the API runs with `ServiceBus:FullyQualifiedNamespace` set:
+**Create the namespace** (Standard tier, which has an hourly price even when idle) and let the API's managed identity use it:
 
 ```bash
-cd scripts/servicebus
-dotnet run demo.cs <name>.servicebus.windows.net duplicate <userId> <email>  # skipped if that user's event was handled
-dotnet run demo.cs <name>.servicebus.windows.net poison                      # goes to both dead-letter queues
-dotnet run demo.cs <name>.servicebus.windows.net failing                     # email fails 5 times, then its dead-letter queue
-dotnet run demo.cs <name>.servicebus.windows.net dlq                         # shows them
+az deployment group create -g <resource group> -f infra/modules/servicebus.bicep \
+  -p namespaceName=quotes-api principalId=<principal ID of the API's managed identity>
 ```
 
-**Delete it** with `delete-namespace.ps1` and the same two parameters. That also deletes every message in it.
+Then set `ServiceBus__FullyQualifiedNamespace=quotes-api.servicebus.windows.net` on the container app. There is no connection string: the namespace accepts only Entra identities. To use it from your own machine, run the same command with your own user's object ID and `principalType=User`.
 
 ## Email
 
@@ -204,7 +193,7 @@ Every push to `main` runs the tests and then waits for approval in the `producti
 | `Repositories/`, `Data/` | Database access: EF Core, and Dapper for the quote list |
 | `Models/` | Quote, collection, user and refresh token |
 | `Service/` | Tokens, the refresh cookie and token cleanup |
-| `Messaging/` | Service Bus: the registration event, publisher, shared consumer and audit worker |
+| `Messaging/` | Service Bus: the registration event, outbox relay, publisher, shared consumer and audit worker |
 | `Emailer/` | Email templates, email worker and senders |
 | `Validators/` | Input rules |
 | `Middleware/`, `Authorization/` | Gateway check, error handling and ownership rules |

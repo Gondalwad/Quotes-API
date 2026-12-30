@@ -1,6 +1,7 @@
--- Same change as migration AddServiceBusTables, for databases that EF Core
+-- Same change as migrations AddServiceBusTables and AddOutboxMessages, for databases that EF Core
 -- does not migrate (Azure SQL). Safe to run more than once.
 SET XACT_ABORT ON;
+SET QUOTED_IDENTIFIER ON; -- required by the filtered index
 BEGIN TRANSACTION;
 
 IF OBJECT_ID(N'dbo.ProcessedMessages') IS NULL
@@ -23,6 +24,20 @@ BEGIN
 
     CREATE INDEX [IX_RegistrationAudits_UserId]
         ON [dbo].[RegistrationAudits] ([UserId]);
+END;
+
+IF OBJECT_ID(N'dbo.OutboxMessages') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[OutboxMessages] (
+        [Id] bigint IDENTITY(1, 1) NOT NULL,
+        [Payload] nvarchar(max) NOT NULL,
+        [CreatedAt] datetimeoffset NOT NULL,
+        [SentAt] datetimeoffset NULL,
+        CONSTRAINT [PK_OutboxMessages] PRIMARY KEY ([Id])
+    );
+
+    CREATE INDEX [IX_OutboxMessages_SentAt]
+        ON [dbo].[OutboxMessages] ([SentAt]) WHERE [SentAt] IS NULL;
 END;
 
 COMMIT TRANSACTION;

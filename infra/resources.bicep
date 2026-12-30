@@ -81,7 +81,7 @@ module email './modules/email.bicep' = {
 module serviceBus './modules/servicebus.bicep' = {
   name: 'servicebus'
   params: {
-    namespaceName: 'sb-quotes-${resourceToken}'
+    namespaceName: 'quotes-api'
     principalId: quotesApiIdentity.outputs.principalId
     location: location
     tags: tags

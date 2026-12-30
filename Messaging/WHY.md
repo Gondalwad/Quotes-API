@@ -1,10 +1,23 @@
 # How registration events work
 
 ```
-POST /api/auth/register -> save user -> topic "user-registered"
-                                           |-- email-notification -> EmailWorker -> email
-                                           `-- audit-events       -> AuditWorker -> RegistrationAudits
+POST /api/auth/register -> user + OutboxMessages row (one transaction)
+
+OutboxRelay -> topic "user-registered"
+                 |-- email-notification -> EmailWorker -> email
+                 `-- audit-events       -> AuditWorker -> RegistrationAudits
 ```
+
+## Outbox
+
+The user and the event are saved in one transaction, so neither exists without the other. `OutboxRelay` publishes the event and then sets `SentAt`. If publishing fails, the row stays and is tried again, also after a restart.
+
+- **No polling.** The relay looks at startup, after each registration and after a failure. Constant polling would stop the serverless database from pausing.
+- **Several app instances.** The relay locks the row it is publishing, and the others skip it.
+- **It can publish twice** if the app crashes between publishing and setting `SentAt`. The idempotency below handles that.
+- **Without Service Bus** events are only logged and marked as sent, so turning it on later does not send old welcome emails.
+
+Sent rows are not deleted yet.
 
 ## Topic and subscriptions
 
@@ -45,7 +58,3 @@ Each subscription has its own dead-letter queue. Nothing reads them automaticall
 1. The consumers stop receiving, and current messages may finish.
 2. After 10 seconds (`ServiceBus:ShutdownTimeout`) the remaining work is cancelled and rolled back.
 3. Those messages were never completed, so Service Bus delivers them again.
-
-## Known gap
-
-The account is saved first and the event is published second. If Service Bus is down in between, the event is lost and an error is logged. An outbox table, written in the same transaction as the user, would close this gap.

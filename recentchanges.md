@@ -2,6 +2,17 @@
 
 Newest first. For how the API works now, see the [README](README.md).
 
+## 30 December 2026
+
+### Transactional outbox
+
+- **Before:** registration saved the user and then published the event. A crash or a Service Bus outage in between lost the event.
+- **Now:** the user and the event are saved in one transaction, and `OutboxRelay` publishes the event. It keeps trying until that works, also after a restart.
+- **Faster:** registration no longer waits for Service Bus.
+- **Namespace:** the Service Bus namespace is now `quotes-api`.
+- **Welcome email in production:** the live app now has the Service Bus and Azure Communication Services settings, so emails start with the next release.
+- **Before deploying:** run `scripts/sql/add-service-bus-tables.sql` on Azure SQL. Without the `OutboxMessages` table every registration fails.
+
 ## 29 December 2026
 
 ### Registration events on Azure Service Bus
@@ -12,7 +23,6 @@ Newest first. For how the API works now, see the [README](README.md).
 - **No double handling:** each handled `MessageId` is stored in `ProcessedMessages`, in the same transaction as the work.
 - **Dead-letter queue:** an unreadable message goes there at once. A message that keeps failing goes there after 5 deliveries.
 - **Graceful shutdown:** current messages get 10 seconds per worker to finish. Unfinished ones are delivered again.
-- **Can be lost:** an event is lost if Service Bus is down just after the account is saved. Registration still succeeds, and the error is logged.
 - **Before deploying:** run `scripts/sql/add-service-bus-tables.sql` on Azure SQL. Without a namespace nothing is published and no welcome email is sent.
 - **Removed settings:** `Email:RetryDelay` and `Email:ShutdownDrainTimeout`. Their replacements are in the `ServiceBus` section.
 - **Design:** [Messaging/WHY.md](Messaging/WHY.md).

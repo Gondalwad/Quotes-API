@@ -1,5 +1,5 @@
 // The user-registered topic and its two subscriptions. It can be deployed
-// alone: see scripts/servicebus/create-namespace.ps1.
+// alone: see "Service Bus" in the README.
 
 @description('Must be unique in Azure')
 param namespaceName string
