@@ -10,10 +10,16 @@ public sealed class FakeUserRegisteredPublisher : IUserRegisteredPublisher
 
     public Exception? Failure { get; set; }
 
+    public int FailedAttempts;
+
     public Task PublishAsync(
         UserRegistered registered, CancellationToken cancellationToken)
     {
-        if (Failure is not null) throw Failure;
+        if (Failure is { } failure)
+        {
+            Interlocked.Increment(ref FailedAttempts);
+            throw failure;
+        }
 
         Published.Enqueue(registered);
         return Task.CompletedTask;

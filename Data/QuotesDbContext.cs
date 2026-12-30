@@ -19,6 +19,7 @@ public class QuotesDbContext : DbContext
      public DbSet<Collection> Collections => Set<Collection>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<ProcessedMessage> ProcessedMessages => Set<ProcessedMessage>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<RegistrationAudit> RegistrationAudits => Set<RegistrationAudit>();
 
     // Binary, case- and accent-sensitive collation for collection owner columns.
@@ -89,6 +90,11 @@ public class QuotesDbContext : DbContext
 
             entity.Property(m => m.Consumer).HasMaxLength(50);
         });
+
+        // Only unsent events are in this index, so finding them stays fast.
+        modelBuilder.Entity<OutboxMessage>()
+            .HasIndex(m => m.SentAt)
+            .HasFilter("[SentAt] IS NULL");
 
         modelBuilder.Entity<RegistrationAudit>()
             .HasIndex(a => a.UserId);

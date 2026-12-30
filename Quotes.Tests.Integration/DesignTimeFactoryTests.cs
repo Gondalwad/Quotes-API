@@ -28,7 +28,8 @@ public class DesignTimeFactoryTests
                 "20261219064232_AddCollectionOwnerIssuer",
                 "20261222124650_AddQuoteCreatedAt",
                 "20261226170130_AddCollectionOwnerIndex",
-                "20261229091222_AddServiceBusTables"
+                "20261229091222_AddServiceBusTables",
+                "20261230065348_AddOutboxMessages"
             },
             db.Database.GetMigrations());
         Assert.False(db.Database.HasPendingModelChanges());

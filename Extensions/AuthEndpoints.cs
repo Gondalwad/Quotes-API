@@ -6,6 +6,7 @@ using QuotesApi.Services;
 using Microsoft.EntityFrameworkCore;
 using QuotesApi.Observability;
 using System.Text;
+using System.Text.Json;
 using QuotesApi.Validators;
 using QuotesApi.Messaging;
 namespace QuotesApi.Extensions;
@@ -16,8 +17,6 @@ public static class AuthEndpointExtensions
     // wrong password and response time doesn't reveal who has an account.
     private static readonly string UnknownUserHash =
         BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString());
-
-    private static readonly TimeSpan PublishTimeout = TimeSpan.FromSeconds(5);
 
     public static WebApplication MapAuthEndpoints(
         this WebApplication app)
@@ -45,9 +44,8 @@ public static class AuthEndpointExtensions
     private static async Task<IResult> RegisterUser(
         RegisterUserRequest request,
         QuotesDbContext context,
-        IUserRegisteredPublisher publisher,
+        OutboxRelay outbox,
         IClock clock,
-        ILogger<UserRegistered> logger,
         CancellationToken cancellationToken)
     {
         // check if request body is provided
@@ -104,6 +102,10 @@ public static class AuthEndpointExtensions
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password)
         };
 
+        // The user and the event are committed together or not at all.
+        await using var transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
         // save the new user to the database
         context.Users.Add(user);
         // attempt to save the new user to the database
@@ -117,26 +119,18 @@ public static class AuthEndpointExtensions
                 "A user with this email already exists.");
         }
 
-        // EmailWorker and AuditWorker react to this event. The account is
-        // already saved, so a Service Bus problem must not fail the request,
-        // and a client that disconnects must not stop the event.
-        try
+        // OutboxRelay publishes this event to Service Bus. It needs the user's
+        // ID, which the database created in the save above.
+        context.OutboxMessages.Add(new OutboxMessage
         {
-            using var timeout = new CancellationTokenSource(PublishTimeout);
-            await publisher.PublishAsync(
-                new UserRegistered(user.Id, user.Email, clock.UtcNow), timeout.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            logger.LogWarning(
-                "Service Bus is slow: the registration event for user {UserId} is still being sent",
-                user.Id);
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex,
-                "The registration event for user {UserId} was not published", user.Id);
-        }
+            Payload = JsonSerializer.Serialize(
+                new UserRegistered(user.Id, user.Email, clock.UtcNow)),
+            CreatedAt = clock.UtcNow
+        });
+        
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        outbox.Wake();
 
         // return the new user's id and email .
         return Results.Created(

@@ -109,7 +109,8 @@ public class UserRegisteredMessageTests
         await publisher.PublishAsync(Event, CancellationToken.None);
 
         Assert.IsType<NullUserRegisteredPublisher>(publisher);
-        Assert.Empty(services.GetServices<IHostedService>());
+        // The relay still runs, so that events do not pile up unsent.
+        Assert.IsType<OutboxRelay>(Assert.Single(services.GetServices<IHostedService>()));
     }
 
     [Fact]

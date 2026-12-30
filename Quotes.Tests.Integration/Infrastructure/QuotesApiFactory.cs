@@ -142,6 +142,9 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
     /// <summary>Drops this test's database so the container stays small.</summary>
     public async Task DropDatabaseAsync()
     {
+        // SQL Server cannot drop a database that the relay is still using.
+        await Services.GetRequiredService<OutboxRelay>().StopAsync(CancellationToken.None);
+
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<QuotesDbContext>();
         await db.Database.EnsureDeletedAsync();

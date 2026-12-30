@@ -24,6 +24,10 @@ public static class MessagingExtensions
                 "30 seconds and ShutdownTimeout 0 to 12 seconds.")
             .ValidateOnStart();
 
+        // One instance for both uses: /register wakes the relay that is running.
+        services.AddSingleton<OutboxRelay>();
+        services.AddHostedService(s => s.GetRequiredService<OutboxRelay>());
+
         // Without Service Bus the API still works; events are only logged.
         if (!(section.Get<ServiceBusOptions>() ?? new()).IsEnabled)
         {
