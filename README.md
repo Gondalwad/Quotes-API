@@ -77,7 +77,9 @@ Most errors use the standard [problem details](https://www.rfc-editor.org/rfc/rf
 
 ## Signing in
 
-There are two ways to sign in: email and password, or a Microsoft Entra ID token. This is how email and password works:
+There are two ways to sign in: email and password, or a Microsoft token. Every work, school and personal Microsoft account (such as Outlook.com) is accepted. Setting `Entra:AllowAnyAccount` to `false` limits it to our own directory. A Microsoft user and an email user are always separate users, even with the same email address.
+
+This is how email and password works:
 
 | Token | Lifetime | Where it is |
 |---|---|---|
@@ -98,6 +100,7 @@ Set these in `appsettings.json`, user secrets or environment variables (`Jwt__Si
 | `ConnectionStrings:DefaultConnection` | none, **secret** | SQL Server connection string |
 | `Jwt:SigningKey` | none, **secret** | Base64 key, at least 32 bytes |
 | `Jwt:AccessTokenLifetime` | 15 minutes | |
+| `Entra:AllowAnyAccount` | `true` | Accept every Microsoft account, not only those in our own directory |
 | `Jwt:RefreshTokenLifetime` | 7 days | |
 | `Jwt:RefreshTokenReuseGrace` | 30 seconds | How long a replaced refresh token still works |
 | `RefreshCookie:SameSite` | `None` | See below |
