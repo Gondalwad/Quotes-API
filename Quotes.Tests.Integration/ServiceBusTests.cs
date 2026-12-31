@@ -20,6 +20,9 @@ public class ServiceBusTests : IAsyncLifetime
     private const string AuditSubscription = "audit-events";
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
+    // Longer than the 60-second message lock (LockDuration in ServiceBusFixture).
+    private static readonly TimeSpan LockPatience = TimeSpan.FromSeconds(90);
+
     private readonly ServiceBusFixture _fixture;
     private readonly string _topic;
     private readonly string _database;
@@ -76,12 +79,13 @@ public class ServiceBusTests : IAsyncLifetime
         return await receiver.PeekMessagesAsync(100);
     }
 
-    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    private static async Task WaitUntilAsync(
+        Func<Task<bool>> condition, TimeSpan? patience = null)
     {
         var clock = Stopwatch.StartNew();
         while (!await condition())
         {
-            Assert.True(clock.Elapsed < Patience, "Timed out waiting for the workers.");
+            Assert.True(clock.Elapsed < (patience ?? Patience), "Timed out waiting for the workers.");
             await Task.Delay(100);
         }
     }
@@ -276,7 +280,8 @@ public class ServiceBusTests : IAsyncLifetime
         Assert.Single(await PeekAsync(EmailSubscription));
 
         var next = StartApp();
-        await WaitUntilAsync(() => Task.FromResult(!next.Emails.Sent.IsEmpty));
+        // A consumer that was closing may still hold the lock. Peeking does not show that.
+        await WaitUntilAsync(() => Task.FromResult(!next.Emails.Sent.IsEmpty), LockPatience);
         Assert.Equal("user6@example.com", Assert.Single(next.Emails.Sent).To);
     }
 }

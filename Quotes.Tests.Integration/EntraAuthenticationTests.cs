@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Quotes.Tests.Integration.Infrastructure;
 
 namespace Quotes.Tests.Integration;
@@ -97,5 +99,103 @@ public class EntraAuthenticationTests : IntegrationTestBase
 
         Assert.Equal(HttpStatusCode.Forbidden, internalDelete.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, entraDelete.StatusCode);
+    }
+
+    // ---------- Entra:AllowAnyAccount ----------
+
+    // The directory that all personal Microsoft accounts belong to.
+    private const string PersonalAccounts = "9188040d-6c67-4c5b-b112-36a304b66dad";
+
+    private static string IssuerOf(string tenantId) =>
+        $"https://login.microsoftonline.com/{tenantId}/v2.0";
+
+    private HttpClient CreateClientWith(string setting, string value) =>
+        Factory.WithWebHostBuilder(b => b.UseSetting(setting, value)).CreateClient();
+
+    private static async Task<HttpStatusCode> PostQuoteAsync(HttpClient client, string token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/quotes")
+        {
+            Content = JsonContent.Create(ValidQuote)
+        };
+        request.Headers.Authorization = new("Bearer", token);
+        using var response = await client.SendAsync(request);
+        return response.StatusCode;
+    }
+
+    [Fact]
+    public async Task OtherDirectory_IsRefused_WhenAllowAnyAccountIsOff()
+    {
+        using var client = CreateClientWith("Entra:AllowAnyAccount", "false");
+        const string scope = "access_as_user quotes.write";
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostQuoteAsync(client,
+            CreateEntraToken(scope, issuer: IssuerOf(PersonalAccounts), tenantId: PersonalAccounts)));
+        Assert.Equal(HttpStatusCode.Created, await PostQuoteAsync(client, CreateEntraToken(scope)));
+    }
+
+    [Fact]
+    public async Task AllowAnyAccount_AcceptsEveryDirectory_AndStillUsersOfOurOwnApp()
+    {
+        const string scope = "access_as_user quotes.write";
+        var own = Guid.Empty.ToString();
+
+        Assert.Equal(HttpStatusCode.Created, await PostQuoteAsync(Client,
+            CreateEntraToken(scope, issuer: IssuerOf(PersonalAccounts), tenantId: PersonalAccounts)));
+        Assert.Equal(HttpStatusCode.Created, await PostQuoteAsync(Client,
+            CreateEntraToken(scope, issuer: IssuerOf(own), tenantId: own)));
+        Assert.Equal(HttpStatusCode.Created, await PostQuoteAsync(Client,
+            CreateToken("quotes.write")));
+
+        // The issuer that is stored tells users of different directories apart.
+        Assert.True(await WithDbAsync(db =>
+            db.Quotes.AnyAsync(q => q.OwnerIssuer == IssuerOf(PersonalAccounts))));
+    }
+
+    [Fact]
+    public async Task AllowAnyAccount_StillRefusesInvalidTokens()
+    {
+        const string scope = "access_as_user quotes.write";
+        var other = Guid.NewGuid().ToString();
+
+        var rejected = new Dictionary<string, string>
+        {
+            ["no directory"] = CreateEntraToken(scope, issuer: IssuerOf(other)),
+            ["directory does not match issuer"] =
+                CreateEntraToken(scope, issuer: IssuerOf(other), tenantId: PersonalAccounts),
+            ["directory is not an ID"] =
+                CreateEntraToken(scope, issuer: IssuerOf("common"), tenantId: "common"),
+            ["not Microsoft"] = CreateEntraToken(scope,
+                issuer: $"https://evil.example/{other}/v2.0", tenantId: other),
+            ["wrong key"] = CreateEntraToken(scope,
+                issuer: IssuerOf(other), tenantId: other, signingKey: Factory.JwtKey)
+        };
+
+        foreach (var (name, token) in rejected)
+        {
+            var status = await PostQuoteAsync(Client, token);
+            Assert.True(status == HttpStatusCode.Unauthorized, $"{name}: {status}");
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, await PostQuoteAsync(Client,
+            CreateEntraToken("quotes.write", issuer: IssuerOf(other), tenantId: other)));
+    }
+
+    [Fact]
+    public async Task AllowAnyAccount_DoesNotLetAnotherDirectoryActAsTheGateway()
+    {
+        using var client = CreateClientWith("Gateway:Required", "true");
+
+        async Task<HttpStatusCode> GetAsync(string gatewayToken)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/api/quotes");
+            request.Headers.Add("X-Gateway-Authorization", $"Bearer {gatewayToken}");
+            using var response = await client.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden,
+            await GetAsync(CreateGatewayToken(issuer: IssuerOf(Guid.NewGuid().ToString()))));
+        Assert.Equal(HttpStatusCode.OK, await GetAsync(CreateGatewayToken()));
     }
 }
