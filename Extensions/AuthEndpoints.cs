@@ -6,7 +6,9 @@ using QuotesApi.Services;
 using Microsoft.EntityFrameworkCore;
 using QuotesApi.Observability;
 using System.Text;
+using System.Text.Json;
 using QuotesApi.Validators;
+using QuotesApi.Messaging;
 namespace QuotesApi.Extensions;
 
 public static class AuthEndpointExtensions
@@ -42,6 +44,8 @@ public static class AuthEndpointExtensions
     private static async Task<IResult> RegisterUser(
         RegisterUserRequest request,
         QuotesDbContext context,
+        OutboxRelay outbox,
+        IClock clock,
         CancellationToken cancellationToken)
     {
         // check if request body is provided
@@ -98,6 +102,10 @@ public static class AuthEndpointExtensions
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password)
         };
 
+        // The user and the event are committed together or not at all.
+        await using var transaction =
+            await context.Database.BeginTransactionAsync(cancellationToken);
+
         // save the new user to the database
         context.Users.Add(user);
         // attempt to save the new user to the database
@@ -105,11 +113,24 @@ public static class AuthEndpointExtensions
         {
             await context.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException ex) when (IsUniqueKeyViolation(ex))
+        catch (DbUpdateException ex) when (ex.IsUniqueKeyViolation())
         {
             return Results.Conflict(
                 "A user with this email already exists.");
         }
+
+        // OutboxRelay publishes this event to Service Bus. It needs the user's
+        // ID, which the database created in the save above.
+        context.OutboxMessages.Add(new OutboxMessage
+        {
+            Payload = JsonSerializer.Serialize(
+                new UserRegistered(user.Id, user.Email, clock.UtcNow)),
+            CreatedAt = clock.UtcNow
+        });
+        
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        outbox.Wake();
 
         // return the new user's id and email .
         return Results.Created(
@@ -392,11 +413,6 @@ public static class AuthEndpointExtensions
     }
 
     // 2601: duplicate key in a unique index; 2627: unique constraint.
-    private static bool IsUniqueKeyViolation(DbUpdateException ex) =>
-        ex.InnerException is Microsoft.Data.SqlClient.SqlException
-        {
-            Number: 2601 or 2627
-        };
 }
 
 public record LoginRequest(string Email, string Password);

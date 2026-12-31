@@ -18,6 +18,9 @@ public class QuotesDbContext : DbContext
 
      public DbSet<Collection> Collections => Set<Collection>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<ProcessedMessage> ProcessedMessages => Set<ProcessedMessage>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<RegistrationAudit> RegistrationAudits => Set<RegistrationAudit>();
 
     // Binary, case- and accent-sensitive collation for collection owner columns.
     public const string OwnerCollation = "Latin1_General_100_BIN2";
@@ -74,6 +77,27 @@ public class QuotesDbContext : DbContext
             .HasIndex(u => u.Email)
             .IsUnique();
         });
+
+        // The primary key is what makes the message handlers idempotent.
+        // Message IDs are case-sensitive, so compare them as binary.
+        modelBuilder.Entity<ProcessedMessage>(entity =>
+        {
+            entity.HasKey(m => new { m.MessageId, m.Consumer });
+
+            entity.Property(m => m.MessageId)
+                .HasMaxLength(ProcessedMessage.MaxMessageIdLength)
+                .UseCollation(OwnerCollation);
+
+            entity.Property(m => m.Consumer).HasMaxLength(50);
+        });
+
+        // Only unsent events are in this index, so finding them stays fast.
+        modelBuilder.Entity<OutboxMessage>()
+            .HasIndex(m => m.SentAt)
+            .HasFilter("[SentAt] IS NULL");
+
+        modelBuilder.Entity<RegistrationAudit>()
+            .HasIndex(a => a.UserId);
 
         modelBuilder.Entity<RefreshToken>()
             .HasIndex(t => t.Token)

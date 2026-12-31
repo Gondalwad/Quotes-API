@@ -12,8 +12,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Azure.Communication.Email" Version="1.1.0" />
     <PackageReference Include="Azure.Extensions.AspNetCore.Configuration.Secrets" Version="1.5.2" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Azure.Messaging.ServiceBus" Version="7.21.0" />
     <PackageReference Include="Azure.Monitor.OpenTelemetry.AspNetCore" Version="1.6.0" />
     <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
     <PackageReference Include="Dapper" Version="2.1.100" />
@@ -41,6 +43,11 @@
       <Content Remove="Quotes.Tests.Unit/**" />
       <EmbeddedResource Remove="Quotes.Tests.Unit/**" />
       <None Remove="Quotes.Tests.Unit/**" />
+    </ItemGroup>
+
+    <!-- A standalone script, run with "dotnet run <file>". -->
+    <ItemGroup>
+      <Compile Remove="scripts/**" />
     </ItemGroup>
 
     <ItemGroup>

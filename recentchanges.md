@@ -2,6 +2,45 @@
 
 Newest first. For how the API works now, see the [README](README.md).
 
+## 30 December 2026
+
+### Transactional outbox
+
+- **Before:** registration saved the user and then published the event. A crash or a Service Bus outage in between lost the event.
+- **Now:** the user and the event are saved in one transaction, and `OutboxRelay` publishes the event. It keeps trying until that works, also after a restart.
+- **Faster:** registration no longer waits for Service Bus.
+- **Namespace:** the Service Bus namespace is now `quotes-api`.
+- **Welcome email in production:** the live app now has the Service Bus and Azure Communication Services settings, so emails start with the next release.
+- **Before deploying:** run `scripts/sql/add-service-bus-tables.sql` on Azure SQL. Without the `OutboxMessages` table every registration fails.
+
+## 29 December 2026
+
+### Registration events on Azure Service Bus
+
+- **Before:** registration put the welcome email in an in-memory queue, and a crash lost what was in it.
+- **Now:** registration publishes a `UserRegistered` event to the `user-registered` topic. `EmailWorker` sends the email and the new `AuditWorker` stores the registration in `RegistrationAudits`.
+- **Competing consumers:** 2 per subscription in each app instance (`ServiceBus:ConsumersPerSubscription`).
+- **No double handling:** each handled `MessageId` is stored in `ProcessedMessages`, in the same transaction as the work.
+- **Dead-letter queue:** an unreadable message goes there at once. A message that keeps failing goes there after 5 deliveries.
+- **Graceful shutdown:** current messages get 10 seconds per worker to finish. Unfinished ones are delivered again.
+- **Before deploying:** run `scripts/sql/add-service-bus-tables.sql` on Azure SQL. Without a namespace nothing is published and no welcome email is sent.
+- **Removed settings:** `Email:RetryDelay` and `Email:ShutdownDrainTimeout`. Their replacements are in the `ServiceBus` section.
+- **Design:** [Messaging/WHY.md](Messaging/WHY.md).
+
+## 28 December 2026
+
+### Welcome email
+
+- **Before:** nothing was sent after registering.
+- **Now:** a new user gets a welcome email. `POST /api/auth/register` works as before, with the same responses.
+- **Sent in the background:** registration only adds the email to a queue. `EmailWorker`, a `BackgroundService`, sends it, so a slow or failing email service cannot delay or break registration.
+- **Retries:** each email is tried 3 times, then logged and dropped.
+- **Graceful shutdown:** queued emails are still sent, for up to 15 seconds. Then the cancellation token stops the worker and the number of unsent emails is logged.
+- **Can be lost:** the queue is in memory, so a crash loses the emails in it.
+- **Templates:** all emails share a header and footer. A new email only needs a new class in `Emailer/Html/Bodies/`.
+- **Off by default:** production sends nothing until the `Email` settings are set. See "Email" in the [README](README.md#email).
+- **Design:** [Emailer/WHY.md](Emailer/WHY.md) compares `IHostedService`, `BackgroundService` and Hangfire.
+
 ## 27 December 2026
 
 ### Refresh token in an HttpOnly cookie

@@ -13,6 +13,8 @@ using QuotesApi.Options;
 using QuotesApi.Features.Collections.Commands;
 using QuotesApi.Features.Collections.Queries;
 using QuotesApi.Middleware;
+using QuotesApi.Emailer;
+using QuotesApi.Messaging;
 namespace QuotesApi.Extensions;
 
 public static class InfrastructureExtensions
@@ -51,6 +53,11 @@ public static class InfrastructureExtensions
         // Deletes old refresh tokens in the background, once a day.
         services.AddScoped<RefreshTokenCleanup>();
         services.AddHostedService<RefreshTokenCleanupService>();
+
+        // Publishes registrations to Service Bus; the email and audit
+        // workers consume them in the background.
+        services.AddEmailer(configuration);
+        services.AddMessaging(configuration);
 
         // Typed "Jwt" section. Same as services.Configure<JwtOptions>(...),
         // plus validation that fails at startup instead of on first login.

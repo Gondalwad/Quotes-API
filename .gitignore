@@ -18,3 +18,4 @@ quotes.db-shm
 .azure
 misc
 refresh.json
+scripts/servicebus/
