@@ -105,6 +105,9 @@ public static class InfrastructureExtensions
                 AuthenticationType = AuthSchemes.Entra
             };
 
+            if (configuration.GetValue<bool>("Entra:AllowAnyAccount"))
+                options.AcceptAnyMicrosoftAccount();
+
             // This scheme also sees every internal token. If Entra's signing
             // keys can't be fetched, fail this scheme only, instead of
             // returning a 500 for requests that use internal tokens.
@@ -119,7 +122,8 @@ public static class InfrastructureExtensions
         })
         // The UI gateway's managed identity (see GatewayMiddleware). Same
         // Entra app, but read from its own header. No policy lists this
-        // scheme, so it never identifies a user.
+        // scheme, so it never identifies a user. It always requires our own
+        // directory: Entra:AllowAnyAccount is for users only.
         .AddJwtBearer(AuthSchemes.Gateway, options =>
         {
             options.Authority = entraIssuer;

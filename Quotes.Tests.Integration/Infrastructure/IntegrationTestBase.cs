@@ -88,22 +88,28 @@ public abstract class IntegrationTestBase : IAsyncLifetime
 
     /// <summary>
     /// Creates a token shaped like an Entra access token ("scp" claim).
-    /// By default it is signed with the factory's stand-in Entra key.
+    /// By default it is signed with the factory's stand-in Entra key and
+    /// comes from the configured directory ("tid").
     /// </summary>
     protected string CreateEntraToken(
         string scp,
         string subject = "entra-user",
         string? issuer = null,
-        string? signingKey = null)
+        string? signingKey = null,
+        string? tenantId = null)
     {
         var key = new SymmetricSecurityKey(
             Convert.FromBase64String(signingKey ?? Factory.EntraSigningKey));
 
-        var claims = new[]
+        var claims = new List<Claim>
         {
-            new Claim("sub", subject),
-            new Claim("scp", scp)
+            new("sub", subject),
+            new("scp", scp)
         };
+        // Another issuer gets no "tid" unless the test asks for one.
+        tenantId ??= issuer is null ? Guid.Empty.ToString() : null;
+        if (tenantId is not null)
+            claims.Add(new Claim("tid", tenantId));
 
         var now = DateTime.UtcNow;
 
@@ -124,7 +130,8 @@ public abstract class IntegrationTestBase : IAsyncLifetime
         string? role = "Gateway.Invoke",
         string? audience = null,
         string? signingKey = null,
-        bool expired = false)
+        bool expired = false,
+        string? issuer = null)
     {
         var claims = new List<Claim> { new("sub", "gateway-identity") };
         if (role is not null)
@@ -135,7 +142,7 @@ public abstract class IntegrationTestBase : IAsyncLifetime
             Convert.FromBase64String(signingKey ?? Factory.EntraSigningKey));
 
         return new JwtSecurityTokenHandler().WriteToken(new JwtSecurityToken(
-            issuer: QuotesApiFactory.EntraIssuer,
+            issuer: issuer ?? QuotesApiFactory.EntraIssuer,
             audience: audience ?? QuotesApiFactory.EntraAudience,
             claims: claims,
             notBefore: now.AddMinutes(-30),

@@ -4,6 +4,12 @@ Newest first. For how the API works now, see the [README](README.md).
 
 ## 30 December 2026
 
+### Sign in with any Microsoft account
+
+- **Before:** only Microsoft accounts from our own directory were accepted.
+- **Now:** every work, school and personal Microsoft account is (`Entra:AllowAnyAccount`).
+- The UI gateway must still come from our own directory.
+
 ### Transactional outbox
 
 - **Before:** registration saved the user and then published the event. A crash or a Service Bus outage in between lost the event.
