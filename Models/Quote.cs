@@ -13,6 +13,9 @@ public class Quote
 
     public string? OwnerIssuer { get; set; }
 
+    // Soft delete: the row stays in the database, but no API returns it.
+    public bool IsDeleted { get; set; }
+
     private DateTime _createdAt;
 
     // Set by the database (DEFAULT SYSUTCDATETIME()) when the row is

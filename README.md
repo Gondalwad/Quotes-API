@@ -49,7 +49,7 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), a SQL Server 
 | `GET /api/quotes` | Anyone | List quotes: `page`, `size` (1 to 100), `search`, `author` |
 | `GET /api/quotes/{id}` | Anyone | One quote |
 | `POST /api/quotes` | Signed in | Add a quote |
-| `DELETE /api/quotes/{id}` | The quote's owner | Delete a quote |
+| `DELETE /api/quotes/{id}` | The quote's owner | Delete a quote. The row is kept (`IsDeleted`), but no endpoint returns it |
 | `GET /api/collections` | Signed in | Your collections |
 | `GET /api/collections/{id}` | The collection's owner | One collection with its quotes |
 | `POST /api/collections` | Signed in | Create a collection |

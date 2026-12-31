@@ -2,6 +2,14 @@
 
 Newest first. For how the API works now, see the [README](README.md).
 
+## 31 December 2026
+
+### Soft delete for quotes
+
+- **Before:** deleting a quote removed its row.
+- **Now:** the row stays, with `IsDeleted` set. Lists, single quotes and collections leave it out, and a second delete returns 404.
+- **Before deploying:** run `scripts/sql/add-quote-is-deleted.sql` on Azure SQL. Without the column every quote request fails.
+
 ## 30 December 2026
 
 ### Sign in with any Microsoft account

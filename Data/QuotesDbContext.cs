@@ -120,6 +120,17 @@ public class QuotesDbContext : DbContext
         modelBuilder.Entity<Quote>()
             .HasIndex(q => q.Author);
 
+        // Soft delete: every EF Core query skips deleted quotes, including
+        // the collection queries. Dapper does not use this filter, so
+        // QuoteRepository.BuildGetAllSql has the same condition.
+        // IgnoreQueryFilters() turns it off for one query.
+        modelBuilder.Entity<Quote>()
+            .Property(q => q.IsDeleted)
+            .HasDefaultValue(false);
+
+        modelBuilder.Entity<Quote>()
+            .HasQueryFilter(q => !q.IsDeleted);
+
         // CreatedAt datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), matching
         // the column added to the database. EF Core leaves it out of the
         // INSERT so the database sets it, then reads the value back.
