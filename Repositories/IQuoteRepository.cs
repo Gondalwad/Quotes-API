@@ -1,10 +1,19 @@
 
+using QuotesApi.Extensions;
 using QuotesApi.Models;
 
 namespace QuotesApi.Repositories;
 
 public interface IQuoteRepository
 {
+    /// <summary>The same page as GetAllAsync, but cached.</summary>
+    Task<List<QuoteResponse>> GetPageAsync(
+        int page,
+        int size,
+        string? search,
+        string? author,
+        CancellationToken cancellationToken);
+
     Task<List<Quote>> GetAllAsync(
         int page,
         int size,

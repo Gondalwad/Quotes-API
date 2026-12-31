@@ -4,6 +4,15 @@ Newest first. For how the API works now, see the [README](README.md).
 
 ## 31 December 2026
 
+### Hybrid cache for the quote list
+
+- **Before:** every `GET /api/quotes` read the database.
+- **Now:** each page is kept in memory for 1 minute and in Redis for 30 minutes. Adding or deleting a quote through the API clears all cached pages.
+- **Stampede protection:** simultaneous requests for the same uncached page share one database query.
+- **Redis is optional:** without `Redis:ConnectionString`, or when Redis is down, the API still works.
+- Quotes changed directly in the database can take up to 30 minutes to show.
+- **One instance only:** a second running instance could keep showing an old list from Redis for up to 30 minutes.
+
 ### Soft delete for quotes
 
 - **Before:** deleting a quote removed its row.
