@@ -21,7 +21,7 @@ public record ServiceBusOptions
     /// <summary>Competing consumers per subscription, in each app instance.</summary>
     public int ConsumersPerSubscription { get; init; } = 2;
 
-    /// <summary>Wait before the 2nd attempt; each later wait is one step longer.</summary>
+    /// <summary>Wait before the 2nd attempt; each later wait is three times longer.</summary>
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>

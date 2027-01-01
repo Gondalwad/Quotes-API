@@ -47,10 +47,22 @@ public static class MessagingExtensions
     {
         var options = services.GetRequiredService<IOptions<ServiceBusOptions>>().Value;
 
+        var clientOptions = new ServiceBusClientOptions
+        {
+            RetryOptions = new ServiceBusRetryOptions
+            {
+                Mode = ServiceBusRetryMode.Exponential,
+                MaxRetries = 3,
+                // The default of 60 seconds would use up OutboxRelay's whole
+                // PublishTimeout in one attempt.
+                TryTimeout = TimeSpan.FromSeconds(20)
+            }
+        };
+
         // The managed identity in Azure, or your "az login" locally.
         return options.ConnectionString.Length > 0
-            ? new ServiceBusClient(options.ConnectionString)
+            ? new ServiceBusClient(options.ConnectionString, clientOptions)
             : new ServiceBusClient(
-                options.FullyQualifiedNamespace, new DefaultAzureCredential());
+                options.FullyQualifiedNamespace, new DefaultAzureCredential(), clientOptions);
     }
 }

@@ -2,7 +2,9 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using Polly.CircuitBreaker;
 using QuotesApi.Middleware;
 
 public class ExceptionMiddlewareTests
@@ -44,6 +46,24 @@ public class ExceptionMiddlewareTests
 
         _logger.Entries.Should().ContainSingle(e =>
             e.Level == LogLevel.Error && e.Exception is InvalidOperationException);
+    }
+
+    public static TheoryData<Exception> DependencyFailures => new()
+    {
+        new RetryLimitExceededException("database"),
+        new BrokenCircuitException("circuit")
+    };
+
+    [Theory]
+    [MemberData(nameof(DependencyFailures))]
+    public async Task UnavailableDependency_Returns503_WithRetryAfter(Exception failure)
+    {
+        var context = CreateContext();
+
+        await CreateMiddleware(_ => throw failure).InvokeAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        context.Response.Headers.RetryAfter.ToString().Should().Be("10");
     }
 
     [Fact]

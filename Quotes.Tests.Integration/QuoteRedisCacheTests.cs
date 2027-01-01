@@ -77,7 +77,7 @@ public class QuoteRedisCacheTests : IntegrationTestBase
         // takes a schema change: EF Core turns on snapshot reads, which do not
         // wait for ordinary locks.
         Task<string[]> requests = null!;
-        await WithDbAsync(async db =>
+        await WithDbAsync(db => db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
             await using var transaction = await db.Database.BeginTransactionAsync();
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE Quotes ADD Blocked int NULL");
@@ -87,7 +87,7 @@ public class QuoteRedisCacheTests : IntegrationTestBase
             Assert.False(requests.IsCompleted);
             await transaction.RollbackAsync();
             return 0;
-        });
+        }));
 
         var bodies = await requests;
         Assert.Contains("Other", Assert.Single(bodies.Distinct()));

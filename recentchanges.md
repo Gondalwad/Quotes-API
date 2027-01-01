@@ -2,6 +2,16 @@
 
 Newest first. For how the API works now, see the [README](README.md).
 
+## 1 January 2027
+
+### Resilience against failing services
+
+- **Microsoft sign-in keys:** the download now has a bulkhead, timeouts, retries (never for a `POST`) and a circuit breaker. Before, it had none. `EntraKeysResilienceTests` shows the circuit opening and recovering.
+- **Welcome email:** the same four, but only a 429 is retried, because after other errors the email may have been sent.
+- **Database:** short outages and deadlocks are retried, but only when nothing can have been saved. If that is not enough, the API returns 503 with `Retry-After` instead of 500.
+- **Service Bus:** a failing message is tried 10 times over about 20 minutes, instead of 5 times in about a minute. An email that Azure refuses as invalid goes to the dead-letter queue at once.
+- **Before deploying:** `maxDeliveryCount` changed in `infra/modules/servicebus.bicep`. Until that is deployed, messages still get 5 deliveries.
+
 ## 31 December 2026
 
 ### Hybrid cache for the quote list

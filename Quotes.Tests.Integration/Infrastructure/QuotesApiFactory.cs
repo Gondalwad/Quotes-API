@@ -81,7 +81,7 @@ public sealed class QuotesApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<DbContextOptions<QuotesDbContext>>();
             services.RemoveAll<IDbContextOptionsConfiguration<QuotesDbContext>>();
             services.AddDbContext<QuotesDbContext>(options =>
-                options.UseSqlServer(_connectionString));
+                options.UseQuotesSqlServer(_connectionString));
 
             services.RemoveAll<IClock>();
             services.AddSingleton<IClock>(Clock);

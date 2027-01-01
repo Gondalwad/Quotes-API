@@ -8,6 +8,9 @@ using Azure.Core.Pipeline;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Polly;
+using Polly.CircuitBreaker;
+using Polly.Registry;
 using QuotesApi.Emailer;
 using EmailMessage = QuotesApi.Emailer.EmailMessage;
 
@@ -32,7 +35,7 @@ public class EmailSenderTests
     {
         var http = new StubHttp(HttpStatusCode.Accepted);
 
-        await new AcsEmailSender(CreateAcsClient(http), Options())
+        await CreateAcsSender(http)
             .SendAsync(Message, CancellationToken.None);
 
         using var json = JsonDocument.Parse(http.Body!);
@@ -45,13 +48,42 @@ public class EmailSenderTests
     }
 
     [Fact]
-    public async Task Acs_Throws_WhenAzureRefusesTheEmail()
+    public async Task Acs_TriesAgain_WhenAzureIsTooBusy()
     {
-        var sender = new AcsEmailSender(
-            CreateAcsClient(new StubHttp(HttpStatusCode.TooManyRequests)), Options());
+        var http = new StubHttp(HttpStatusCode.TooManyRequests, HttpStatusCode.Accepted);
+
+        await CreateAcsSender(http).SendAsync(Message, CancellationToken.None);
+
+        Assert.Equal(2, http.Calls);
+    }
+
+    // After a 500 the email may have been sent, so a retry could send it twice.
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    public async Task Acs_Throws_WithoutRetrying_OnOtherErrors(HttpStatusCode status)
+    {
+        var http = new StubHttp(status);
 
         await Assert.ThrowsAsync<RequestFailedException>(
+            () => CreateAcsSender(http).SendAsync(Message, CancellationToken.None));
+
+        Assert.Equal(1, http.Calls);
+    }
+
+    [Fact]
+    public async Task Acs_StopsCallingAzure_AfterRepeatedFailures()
+    {
+        var http = new StubHttp(HttpStatusCode.InternalServerError);
+        var sender = CreateAcsSender(http);
+        for (var i = 0; i < 3; i++)
+            await Assert.ThrowsAsync<RequestFailedException>(
+                () => sender.SendAsync(Message, CancellationToken.None));
+
+        await Assert.ThrowsAsync<BrokenCircuitException>(
             () => sender.SendAsync(Message, CancellationToken.None));
+
+        Assert.Equal(3, http.Calls);
     }
 
     [Fact]
@@ -118,6 +150,12 @@ public class EmailSenderTests
                 .Build())
             .BuildServiceProvider();
 
+    // With the app's real pipeline.
+    private static AcsEmailSender CreateAcsSender(HttpMessageHandler http) =>
+        new(CreateAcsClient(http), Options(),
+            CreateServices().GetRequiredService<ResiliencePipelineProvider<string>>()
+                .GetPipeline(EmailerExtensions.AcsPipeline));
+
     private static EmailClient CreateAcsClient(HttpMessageHandler http)
     {
         var options = new EmailClientOptions { Transport = new HttpClientTransport(http) };
@@ -156,8 +194,10 @@ public class EmailSenderTests
         return received.ToString();
     }
 
-    private sealed class StubHttp(HttpStatusCode status) : HttpMessageHandler
+    private sealed class StubHttp(params HttpStatusCode[] statuses) : HttpMessageHandler
     {
+        public int Calls { get; private set; }
+
         public string? Body { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
@@ -165,6 +205,8 @@ public class EmailSenderTests
         {
             Body = await request.Content!.ReadAsStringAsync(cancellationToken);
 
+            // The last status repeats.
+            var status = statuses[Math.Min(Calls++, statuses.Length - 1)];
             var response = new HttpResponseMessage(status)
             {
                 Content = new StringContent(

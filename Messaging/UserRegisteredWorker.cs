@@ -1,3 +1,4 @@
+using Azure;
 using Azure.Messaging.ServiceBus;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -18,7 +19,7 @@ namespace QuotesApi.Messaging;
 ///   completed      handled now, or already handled earlier (a duplicate)
 ///   abandoned      failed; delivered again until the subscription's maximum
 ///                  delivery count, then Service Bus moves it to the DLQ
-///   dead-lettered  unreadable, so trying again could never help
+///   dead-lettered  unreadable or refused, so trying again could never help
 /// </summary>
 public abstract class UserRegisteredWorker(
     ServiceBusClient client,
@@ -27,6 +28,16 @@ public abstract class UserRegisteredWorker(
     ILogger logger) : BackgroundService
 {
     public const string InvalidMessageReason = "InvalidMessage";
+    public const string RejectedReason = "Rejected";
+
+    // Azure drops a message's lock unless it is renewed. This covers the
+    // work plus the longest wait below.
+    private static readonly TimeSpan MaxLockRenewal = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan MaxRetryWait = TimeSpan.FromMinutes(4);
+
+    // A duplicate waits this long for the first copy's transaction, so it
+    // must be longer than EmailWorker's SendTimeout.
+    private static readonly TimeSpan DuplicateWait = TimeSpan.FromSeconds(30);
 
     private readonly ServiceBusOptions _options = options.Value;
     private readonly List<ServiceBusProcessor> _processors = [];
@@ -56,6 +67,7 @@ public abstract class UserRegisteredWorker(
                 {
                     AutoCompleteMessages = false,
                     MaxConcurrentCalls = 1,
+                    MaxAutoLockRenewalDuration = MaxLockRenewal,
                     Identifier = $"{SubscriptionName}-{Environment.MachineName}-{i + 1}"
                 });
 
@@ -126,6 +138,15 @@ public abstract class UserRegisteredWorker(
                 SubscriptionName, message.MessageId,
                 isNew ? "handled" : "skipped as a duplicate", args.Identifier);
         }
+        catch (RequestFailedException ex) when (ex.Status == 400)
+        {
+            logger.LogError(ex,
+                "{Subscription}: {MessageId} was refused, moved to the dead-letter queue",
+                SubscriptionName, message.MessageId);
+            await args.DeadLetterMessageAsync(
+                message, RejectedReason, "The service refused the request as invalid.");
+            return;
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex,
@@ -154,6 +175,19 @@ public abstract class UserRegisteredWorker(
         await using var scope = scopeFactory.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<QuotesDbContext>();
         var clock = scope.ServiceProvider.GetRequiredService<IClock>();
+        context.Database.SetCommandTimeout(DuplicateWait);
+
+        // A database retry repeats the work too, as a redelivery would.
+        return await context.Database.CreateExecutionStrategy().ExecuteAsync(
+            () => HandleInTransactionAsync(
+                messageId, registered, context, clock, cancellationToken));
+    }
+
+    private async Task<bool> HandleInTransactionAsync(
+        string messageId, UserRegistered registered,
+        QuotesDbContext context, IClock clock, CancellationToken cancellationToken)
+    {
+        context.ChangeTracker.Clear();
 
         await using var transaction =
             await context.Database.BeginTransactionAsync(cancellationToken);
@@ -180,13 +214,22 @@ public abstract class UserRegisteredWorker(
         return true;
     }
 
+    /// <summary>
+    /// Three times longer after each delivery, up to 4 minutes. With the
+    /// default 5 seconds, 10 deliveries cover an outage of about 20 minutes.
+    /// </summary>
+    public static TimeSpan RetryWait(TimeSpan first, int deliveryCount) =>
+        TimeSpan.FromSeconds(Math.Min(
+            MaxRetryWait.TotalSeconds,
+            first.TotalSeconds * Math.Pow(3, deliveryCount - 1)));
+
     // Abandoned messages come back at once, so a short outage would use up
     // every attempt. The SDK keeps the message locked during this wait.
     private async Task WaitBeforeRetryAsync(int deliveryCount, CancellationToken stopping)
     {
         try
         {
-            await Task.Delay(_options.RetryDelay * deliveryCount, stopping);
+            await Task.Delay(RetryWait(_options.RetryDelay, deliveryCount), stopping);
         }
         catch (OperationCanceledException)
         {

@@ -79,7 +79,7 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), a SQL Server 
 | Quote text | Up to 1,000 characters, no control characters |
 | Search | Up to 100 characters, no control characters |
 
-Most errors use the standard [problem details](https://www.rfc-editor.org/rfc/rfc9457) JSON format. Some, mainly from register and login, are a plain JSON string or have no body.
+Most errors use the standard [problem details](https://www.rfc-editor.org/rfc/rfc9457) JSON format. Some, mainly from register and login, are a plain JSON string or have no body. When the database is unavailable the API returns 503 with `Retry-After`.
 
 ## Signing in
 
@@ -118,6 +118,7 @@ Set these in `appsettings.json`, user secrets or environment variables (`Jwt__Si
 | `ServiceBus:FullyQualifiedNamespace` | empty | Turns on registration events, the welcome email and the audit. See [Service Bus](#service-bus) |
 | `ServiceBus:ConsumersPerSubscription` | 2 | Competing consumers per subscription, in each app instance |
 | `Redis:ConnectionString` | empty (local: `127.0.0.1:6379`) | Second level of the quote list cache. Empty: memory only |
+| `Resilience:EntraKeys` | 200 ms, 2 s, 7 s, 15 s | `RetryDelay`, `AttemptTimeout`, `TotalTimeout` and `BreakDuration` for downloading Microsoft's signing keys |
 | `Gateway:Required` | `false` | `true` in production: only the gateway may call `/api` |
 | `KeyVault:VaultUri` | empty | Reads settings from Azure Key Vault when set |
 | `ApplicationInsights:ConnectionString` | empty | Sends logs and traces to Azure when set |
@@ -156,7 +157,7 @@ New users get a welcome email, sent by `EmailWorker` when it receives the regist
 docker run --rm -p 1025:1025 -p 8025:8025 axllent/mailpit
 ```
 
-Without Mailpit everything else still works, but each email fails 5 times and lands in the dead-letter queue. To avoid that, set `Email:Provider` to `None`.
+Without Mailpit everything else still works, but each email fails 10 times, over about 20 minutes, and lands in the dead-letter queue. To avoid that, set `Email:Provider` to `None`.
 
 **In Azure**, email stays off until you do this once:
 

@@ -1,50 +1,89 @@
-
 using Microsoft.Extensions.Http.Resilience;
+using Microsoft.Extensions.Options;
 using Polly;
-using Serilog;
+using QuotesApi.Options;
+
 namespace QuotesApi.Extensions;
 
 public static class HttpResilienceExtensions
 {
+    public const string EntraKeysClient = "entra-keys";
+
+    public const int MaxConcurrentCalls = 4;
+    public const int MaxQueuedCalls = 10;
+
+    /// <summary>
+    /// The HTTP client that downloads Microsoft's token signing keys. The
+    /// strategies run from the outside in, in the order they are added.
+    /// </summary>
     public static IServiceCollection AddHttpResilience(
         this IServiceCollection services)
     {
-        services.AddHttpClient("external-api")
-            .AddResilienceHandler("default", builder =>
+        services.AddOptions<EntraKeysResilienceOptions>()
+            .BindConfiguration(EntraKeysResilienceOptions.SectionName);
+
+        // The sign-in schemes keep this client for the app's lifetime, so the
+        // handler stays too. Renewing its connections picks up DNS changes.
+        services.AddHttpClient(EntraKeysClient, client =>
             {
-                // Maximum time allowed for the complete request pipeline.
-                builder.AddTimeout(TimeSpan.FromSeconds(10));
+                client.Timeout = Timeout.InfiniteTimeSpan; // the pipeline has its own
+                client.MaxResponseContentBufferSize = 10 * 1024 * 1024;
+            })
+            .UseSocketsHttpHandler((handler, _) =>
+                handler.PooledConnectionLifetime = TimeSpan.FromMinutes(5))
+            .SetHandlerLifetime(Timeout.InfiniteTimeSpan)
+            .AddResilienceHandler("entra", (builder, context) =>
+            {
+                var options = context.ServiceProvider
+                    .GetRequiredService<IOptions<EntraKeysResilienceOptions>>().Value;
+                var logger = context.ServiceProvider
+                    .GetRequiredService<ILoggerFactory>()
+                    .CreateLogger("QuotesApi.EntraKeysCircuit");
 
-                // Retry failed requests 3 times using exponential backoff and jitter.
-                builder.AddRetry(new HttpRetryStrategyOptions
+                // Bulkhead: a slow Entra can hold only this many calls.
+                builder.AddConcurrencyLimiter(MaxConcurrentCalls, MaxQueuedCalls);
+
+                builder.AddTimeout(options.TotalTimeout);
+
+                var retry = new HttpRetryStrategyOptions
                 {
-                    MaxRetryAttempts = 3,
-                    Delay = TimeSpan.FromMilliseconds(500),
+                    MaxRetryAttempts = 2,
+                    Delay = options.RetryDelay,
                     BackoffType = DelayBackoffType.Exponential,
-                    UseJitter = true,
+                    UseJitter = true
+                };
+                // Repeating a POST could do its work twice.
+                retry.DisableForUnsafeHttpMethods();
+                builder.AddRetry(retry);
 
-                    OnRetry = args =>
+                // Inside the retry, so every attempt counts. The minimum is
+                // low because keys are downloaded rarely.
+                builder.AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
+                {
+                    FailureRatio = 0.5,
+                    MinimumThroughput = 3,
+                    SamplingDuration = TimeSpan.FromSeconds(30),
+                    BreakDuration = options.BreakDuration,
+                    OnOpened = args =>
                     {
-                        Log.Warning(
-                            "HTTP retry {Attempt} after {DelayMs} ms. Status: {StatusCode}. Error: {Error}",
-                            args.AttemptNumber + 1,
-                            args.RetryDelay.TotalMilliseconds,
-                            args.Outcome.Result?.StatusCode,
-                            args.Outcome.Exception?.Message);
-
+                        logger.LogWarning(
+                            "Entra keys circuit OPEN for {BreakSeconds} s",
+                            args.BreakDuration.TotalSeconds);
+                        return default;
+                    },
+                    OnHalfOpened = _ =>
+                    {
+                        logger.LogInformation("Entra keys circuit HALF-OPEN, trying one call");
+                        return default;
+                    },
+                    OnClosed = _ =>
+                    {
+                        logger.LogInformation("Entra keys circuit CLOSED");
                         return default;
                     }
                 });
 
-                // Open circuit when 50% of at least 10 requests fail within 30 seconds.
-                builder.AddCircuitBreaker(
-                    new HttpCircuitBreakerStrategyOptions
-                    {
-                        FailureRatio = 0.5,
-                        SamplingDuration = TimeSpan.FromSeconds(30),
-                        MinimumThroughput = 10,
-                        BreakDuration = TimeSpan.FromSeconds(30)
-                    });
+                builder.AddTimeout(options.AttemptTimeout);
             });
 
         return services;

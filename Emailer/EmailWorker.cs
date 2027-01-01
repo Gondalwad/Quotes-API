@@ -21,7 +21,8 @@ public sealed class EmailWorker(
     ILogger<EmailWorker> logger)
     : UserRegisteredWorker(client, options, scopeFactory, logger)
 {
-    // Below the 30 seconds that a duplicate waits for this transaction.
+    // Includes retries. Below the 30 seconds that a duplicate waits for this
+    // transaction.
     private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(20);
 
     protected override string SubscriptionName { get; } = options.Value.EmailSubscription;

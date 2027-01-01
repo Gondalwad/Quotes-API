@@ -37,14 +37,14 @@ resource topic 'Microsoft.ServiceBus/namespaces/topics@2022-10-01-preview' = {
   }
 }
 
-// After 5 failed deliveries Service Bus moves a message to the
+// After 10 failed deliveries, about 20 minutes, Service Bus moves a message to the
 // subscription's dead-letter queue.
 resource subscriptions 'Microsoft.ServiceBus/namespaces/topics/subscriptions@2022-10-01-preview' = [
   for name in ['email-notification', 'audit-events']: {
     parent: topic
     name: name
     properties: {
-      maxDeliveryCount: 5
+      maxDeliveryCount: 10
       lockDuration: 'PT1M'
       deadLetteringOnMessageExpiration: true
     }

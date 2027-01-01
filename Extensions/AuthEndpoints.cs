@@ -95,47 +95,56 @@ public static class AuthEndpointExtensions
                 "A user with this email already exists.");
         }
 
-        // create new user
-        var user = new User
-        {
-            Email = request.Email,
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password)
-        };
+        var passwordHash = BCrypt.Net.BCrypt.HashPassword(request.Password);
 
-        // The user and the event are committed together or not at all.
-        await using var transaction =
-            await context.Database.BeginTransactionAsync(cancellationToken);
+        // A retry runs the whole transaction again, so each attempt starts
+        // with an empty context.
+        return await context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            context.ChangeTracker.Clear();
 
-        // save the new user to the database
-        context.Users.Add(user);
-        // attempt to save the new user to the database
-        try
-        {
-            await context.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException ex) when (ex.IsUniqueKeyViolation())
-        {
-            return Results.Conflict(
-                "A user with this email already exists.");
-        }
+            // create new user
+            var user = new User
+            {
+                Email = request.Email,
+                PasswordHash = passwordHash
+            };
 
-        // OutboxRelay publishes this event to Service Bus. It needs the user's
-        // ID, which the database created in the save above.
-        context.OutboxMessages.Add(new OutboxMessage
-        {
-            Payload = JsonSerializer.Serialize(
-                new UserRegistered(user.Id, user.Email, clock.UtcNow)),
-            CreatedAt = clock.UtcNow
-        });
+            // The user and the event are committed together or not at all.
+            await using var transaction =
+                await context.Database.BeginTransactionAsync(cancellationToken);
+
+            // save the new user to the database
+            context.Users.Add(user);
+            // attempt to save the new user to the database
+            try
+            {
+                await context.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException ex) when (ex.IsUniqueKeyViolation())
+            {
+                return Results.Conflict(
+                    "A user with this email already exists.");
+            }
+
+            // OutboxRelay publishes this event to Service Bus. It needs the user's
+            // ID, which the database created in the save above.
+            context.OutboxMessages.Add(new OutboxMessage
+            {
+                Payload = JsonSerializer.Serialize(
+                    new UserRegistered(user.Id, user.Email, clock.UtcNow)),
+                CreatedAt = clock.UtcNow
+            });
         
-        await context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-        outbox.Wake();
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            outbox.Wake();
 
-        // return the new user's id and email .
-        return Results.Created(
-            (string?)null,
-            new { id = user.Id, email = user.Email });
+            // return the new user's id and email .
+            return Results.Created(
+                (string?)null,
+                new { id = user.Id, email = user.Email });
+        });
     }
 
     // Endpoint for user login
@@ -229,69 +238,76 @@ public static class AuthEndpointExtensions
 
         DateTime now = clock.UtcNow.UtcDateTime;
 
-        // Keep rotation and reuse detection atomic.
-        await using var transaction =
-            await context.Database.BeginTransactionAsync(
-                cancellationToken);
-
-        var oldToken = await FindTokenAsync(context, hashedToken, cancellationToken);
-        var status = refreshTokenValidator.Validate(oldToken);
-
-        string rawRefreshToken = tokenService.GenerateRefreshToken();
-
-        // Replace the old token only if it is still active.
-        if (status == RefreshTokenStatus.Valid &&
-            !await TryReplaceAsync(
-                context, oldToken!.Id, tokenService.HashToken(rawRefreshToken),
-                now, cancellationToken))
+        // A retry runs the whole transaction again, so each attempt starts
+        // with an empty context.
+        return await context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
-            // Another request replaced or revoked it a moment ago: look again.
-            oldToken = await FindTokenAsync(context, hashedToken, cancellationToken);
-            status = refreshTokenValidator.Validate(oldToken);
-        }
+            context.ChangeTracker.Clear();
 
-        // An already replaced token normally means it was stolen.
-        if (status == RefreshTokenStatus.Reused)
-        {
-            if (!await WasJustReplaced(
-                    context, oldToken!, now,
-                    jwtOptions.Value.RefreshTokenReuseGrace, cancellationToken))
+            // Keep rotation and reuse detection atomic.
+            await using var transaction =
+                await context.Database.BeginTransactionAsync(
+                    cancellationToken);
+
+            var oldToken = await FindTokenAsync(context, hashedToken, cancellationToken);
+            var status = refreshTokenValidator.Validate(oldToken);
+
+            string rawRefreshToken = tokenService.GenerateRefreshToken();
+
+            // Replace the old token only if it is still active.
+            if (status == RefreshTokenStatus.Valid &&
+                !await TryReplaceAsync(
+                    context, oldToken!.Id, tokenService.HashToken(rawRefreshToken),
+                    now, cancellationToken))
+            {
+                // Another request replaced or revoked it a moment ago: look again.
+                oldToken = await FindTokenAsync(context, hashedToken, cancellationToken);
+                status = refreshTokenValidator.Validate(oldToken);
+            }
+
+            // An already replaced token normally means it was stolen.
+            if (status == RefreshTokenStatus.Reused)
+            {
+                if (!await WasJustReplaced(
+                        context, oldToken!, now,
+                        jwtOptions.Value.RefreshTokenReuseGrace, cancellationToken))
+                {
+                    refreshCookie.Clear(httpContext.Response);
+
+                    return await RevokeFamilyForReuse(
+                        context, transaction, logger, oldToken!, now,
+                        cancellationToken);
+                }
+            }
+            // Missing, revoked or expired token.
+            else if (status != RefreshTokenStatus.Valid)
             {
                 refreshCookie.Clear(httpContext.Response);
-
-                return await RevokeFamilyForReuse(
-                    context, transaction, logger, oldToken!, now,
-                    cancellationToken);
+                return Results.Unauthorized();
             }
-        }
-        // Missing, revoked or expired token.
-        else if (status != RefreshTokenStatus.Valid)
-        {
-            refreshCookie.Clear(httpContext.Response);
-            return Results.Unauthorized();
-        }
 
-        // The foreign key guarantees that the user exists.
-        var user = await context.Users.SingleAsync(
-            u => u.Id == oldToken!.UserId,
-            cancellationToken);
+            // The foreign key guarantees that the user exists.
+            var user = await context.Users.SingleAsync(
+                u => u.Id == oldToken!.UserId,
+                cancellationToken);
 
-        activity?.SetTag("user.id", user.Id);
+            activity?.SetTag("user.id", user.Id);
 
-        context.RefreshTokens.Add(tokenService.CreateRefreshToken(
-            user.Id, rawRefreshToken, oldToken!.FamilyId));
+            context.RefreshTokens.Add(tokenService.CreateRefreshToken(
+                user.Id, rawRefreshToken, oldToken!.FamilyId));
 
-        await context.SaveChangesAsync(cancellationToken);
+            await context.SaveChangesAsync(cancellationToken);
 
-        string accessToken =
-            tokenService.GenerateAccessToken(user);
+            string accessToken =
+                tokenService.GenerateAccessToken(user);
 
-        await transaction.CommitAsync(cancellationToken);
-        activity?.SetTag("auth.result", "success");
+            await transaction.CommitAsync(cancellationToken);
+            activity?.SetTag("auth.result", "success");
 
-        refreshCookie.Write(httpContext.Response, rawRefreshToken);
+            refreshCookie.Write(httpContext.Response, rawRefreshToken);
 
-        return SignedIn(user, accessToken, jwtOptions.Value);
+            return SignedIn(user, accessToken, jwtOptions.Value);
+        });
     }
 
     // Not tracked: Refresh may read the same row twice and must see changes.

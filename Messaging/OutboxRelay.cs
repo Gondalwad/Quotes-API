@@ -23,7 +23,8 @@ public sealed class OutboxRelay(
     IUserRegisteredPublisher publisher,
     ILogger<OutboxRelay> logger) : BackgroundService
 {
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan FirstRetryDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromMinutes(5);
 
     // Generous, because the first connection to Service Bus can be slow.
     private static readonly TimeSpan PublishTimeout = TimeSpan.FromSeconds(60);
@@ -37,17 +38,20 @@ public sealed class OutboxRelay(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var failures = 0;
+
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                while (await PublishNextAsync(stoppingToken)) { }
+                while (await PublishNextAsync(stoppingToken)) failures = 0;
+                failures = 0;
                 await _wake.Reader.ReadAsync(stoppingToken);
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 logger.LogError(ex, "The outbox could not be published, trying again");
-                await Task.Delay(RetryDelay, stoppingToken)
+                await Task.Delay(RetryDelay(++failures), stoppingToken)
                     .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
             catch (Exception)
@@ -57,12 +61,29 @@ public sealed class OutboxRelay(
         }
     }
 
+    /// <summary>Doubles with each failure in a row: 5 s, 10 s, 20 s, up to 5 minutes.</summary>
+    public static TimeSpan RetryDelay(int failures) =>
+        TimeSpan.FromSeconds(Math.Min(
+            MaxRetryDelay.TotalSeconds,
+            FirstRetryDelay.TotalSeconds * Math.Pow(2, failures - 1)));
+
     /// <summary>Returns false if nothing is waiting.</summary>
     private async Task<bool> PublishNextAsync(CancellationToken cancellationToken)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<QuotesDbContext>();
         var clock = scope.ServiceProvider.GetRequiredService<IClock>();
+
+        // If the database fails after publishing, the retry publishes again:
+        // the same harmless duplicate as after a crash.
+        return await context.Database.CreateExecutionStrategy().ExecuteAsync(
+            () => PublishInTransactionAsync(context, clock, cancellationToken));
+    }
+
+    private async Task<bool> PublishInTransactionAsync(
+        QuotesDbContext context, IClock clock, CancellationToken cancellationToken)
+    {
+        context.ChangeTracker.Clear();
 
         await using var transaction =
             await context.Database.BeginTransactionAsync(cancellationToken);

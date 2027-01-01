@@ -10,7 +10,9 @@ using System.Diagnostics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using OpenTelemetry.Exporter;
+using Azure.Extensions.AspNetCore.Configuration.Secrets;
 using Azure.Identity;
+using Azure.Security.KeyVault.Secrets;
 using Azure.Monitor.OpenTelemetry.AspNetCore;
 using Microsoft.Data.SqlClient;
 using System.Data;
@@ -25,9 +27,14 @@ var vaultUri = builder.Configuration["KeyVault:VaultUri"];
 if (!string.IsNullOrWhiteSpace(vaultUri) &&
     !builder.Environment.IsEnvironment("Testing"))
 {
+    // If this still fails the app stops, because its signing key may be missing.
+    var secretOptions = new SecretClientOptions();
+    secretOptions.Retry.MaxRetries = 5;
+    secretOptions.Retry.NetworkTimeout = TimeSpan.FromSeconds(10);
+
     builder.Configuration.AddAzureKeyVault(
-        new Uri(vaultUri),
-        new DefaultAzureCredential());
+        new SecretClient(new Uri(vaultUri), new DefaultAzureCredential(), secretOptions),
+        new KeyVaultSecretManager());
 }
 
 builder.Logging.ClearProviders();
@@ -36,7 +43,7 @@ builder.Logging.ClearProviders();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddClientRateLimiting(builder.Configuration);
 
-// Register HTTP resilience policies for external API calls
+// Register the resilient HTTP client that downloads Entra's signing keys
 builder.Services.AddHttpResilience();
 /*Configures OpenTelemetry distributed tracing to collect application, 
   database, and HTTP telemetry and export traces via OTLP to an observability backend.*/

@@ -29,7 +29,7 @@ public static class InfrastructureExtensions
         {       
                 // As moved the database provider configuration to appsettings, we directly use SqlServer here.
                 // We removed sqlLite for simplicity and now only support SqlServer. Other I would have required to maintain two migration histories.
-                options.UseSqlServer(
+                options.UseQuotesSqlServer(
                 configuration.GetConnectionString("DefaultConnection"));
             
         });
@@ -203,6 +203,16 @@ public static class InfrastructureExtensions
                 }
             };
         });
+
+        // Both schemes download Microsoft's signing keys. Every internal token
+        // is also tried as an Entra token, so a slow Entra would delay those too.
+        foreach (var scheme in new[] { AuthSchemes.Entra, AuthSchemes.Gateway })
+        {
+            services.AddOptions<JwtBearerOptions>(scheme)
+                .Configure<IHttpClientFactory>((options, factory) =>
+                    options.Backchannel = factory.CreateClient(
+                        HttpResilienceExtensions.EntraKeysClient));
+        }
 
         // The internal scheme reads its settings from JwtOptions when it is
         // first used, instead of reading raw configuration at startup.

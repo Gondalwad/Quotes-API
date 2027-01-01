@@ -49,7 +49,8 @@ If two consumers hold the same message, the second insert waits for the first tr
 | Problem | What happens |
 |---|---|
 | The body is not a valid event | Moved to the dead-letter queue at once, reason `InvalidMessage` |
-| Handling keeps failing | Delivered 5 times with growing waits, then moved by Service Bus, reason `MaxDeliveryCountExceeded` |
+| Handling keeps failing | Delivered 10 times with growing waits (about 20 minutes), then moved by Service Bus, reason `MaxDeliveryCountExceeded` |
+| Azure refuses the email as invalid (400) | Moved to the dead-letter queue at once, reason `Rejected` |
 
 Each subscription has its own dead-letter queue. Nothing reads them automatically: someone has to look, fix the cause and send the message again.
 

@@ -124,25 +124,31 @@ public class QuoteRepository : IQuoteRepository
         var pattern = BuildSearchPattern(search);
         var authorName = string.IsNullOrWhiteSpace(author) ? null : author.Trim();
 
-        var command = new CommandDefinition(
-            BuildGetAllSql(pattern is not null, authorName is not null),
-            new
-            {
-                Offset = (page - 1) * size,
-                Size = size,
-                Pattern = pattern,
-                Author = authorName
-            },
-            cancellationToken: cancellationToken);
+        // Dapper does not use the DbContext's settings, so the retry and the
+        // timeout are repeated here.
+        return await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            var command = new CommandDefinition(
+                BuildGetAllSql(pattern is not null, authorName is not null),
+                new
+                {
+                    Offset = (page - 1) * size,
+                    Size = size,
+                    Pattern = pattern,
+                    Author = authorName
+                },
+                commandTimeout: _context.Database.GetCommandTimeout(),
+                cancellationToken: cancellationToken);
 
-        // A pooled connection for this call only; disposing it returns it
-        // to the pool, whether the query succeeds or throws.
-        await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
+            // A pooled connection for this call only; disposing it returns it
+            // to the pool, whether the query succeeds or throws.
+            await using var connection = new SqlConnection(connectionString);
+            await connection.OpenAsync(cancellationToken);
 
-        var quotes = await connection.QueryAsync<Quote>(command);
+            var quotes = await connection.QueryAsync<Quote>(command);
 
-        return quotes.AsList();
+            return quotes.AsList();
+        });
     }
 
     public async Task<Quote?> GetByIdAsync(
