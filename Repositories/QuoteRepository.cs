@@ -2,32 +2,43 @@
 using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Hybrid;
 using QuotesApi.Data;
+using QuotesApi.Extensions;
 using QuotesApi.Models;
 
 namespace QuotesApi.Repositories;
 
 public class QuoteRepository : IQuoteRepository
 {
+    // Every cached page of the quote list has this tag, so one call clears
+    // them all, whatever their page, size or filters.
+    public const string ListCacheTag = "quotes";
+
     private readonly QuotesDbContext _context;
+    private readonly HybridCache _cache;
     private readonly ILogger<QuoteRepository> _logger;
 
     public QuoteRepository(
         QuotesDbContext context,
+        HybridCache cache,
         ILogger<QuoteRepository> logger)
     {
         _context = context;
+        _cache = cache;
         _logger = logger;
     }
 
     // Same columns, ordering and OFFSET/FETCH paging as the SQL EF Core
-    // generated for the original query, plus optional filters. Only the
+    // generated for the original query, plus optional filters. Deleted
+    // quotes are always left out: Dapper bypasses EF Core's query filter,
+    // so the condition is repeated here. Of the optional filters, only the
     // filters in use are added, so each combination gets its own query plan
     // and an author filter can seek on IX_Quotes_Author. The SQL is built
     // from fixed fragments only; values are always parameters.
     public static string BuildGetAllSql(bool filterSearch, bool filterAuthor)
     {
-        var conditions = new List<string>();
+        var conditions = new List<string> { "[q].[IsDeleted] = 0" };
 
         if (filterAuthor)
             conditions.Add("[q].[Author] = @Author");
@@ -39,16 +50,15 @@ public class QuoteRepository : IQuoteRepository
                 @"OR [q].[Text] LIKE @Pattern ESCAPE '\')");
         }
 
-        var where = conditions.Count == 0
-            ? ""
-            : "WHERE " + string.Join(" AND ", conditions);
+        var where = "WHERE " + string.Join(" AND ", conditions);
 
         return $"""
-            SELECT [q].[Id], [q].[Author], [q].[CreatedAt], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]
+            SELECT [q].[Id], [q].[Author], [q].[CreatedAt], [q].[IsDeleted], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]
             FROM [Quotes] AS [q]
             {where}
             ORDER BY [q].[Id]
             OFFSET @Offset ROWS FETCH NEXT @Size ROWS ONLY
+            
             """;
     }
 
@@ -67,6 +77,31 @@ public class QuoteRepository : IQuoteRepository
             .Replace("[", @"\[");
 
         return $"%{escaped}%";
+    }
+
+    // First checks the cache. If the page is not there, reads it from the
+    // database and stores it for the next request. QuoteResponse is what is
+    // cached, so the owner columns are never stored in Redis.
+    // Reading and clearing are both in this class on purpose: they must use
+    // the same HybridCache object, or a change would not clear the lists.
+    public async Task<List<QuoteResponse>> GetPageAsync(
+        int page,
+        int size,
+        string? search,
+        string? author,
+        CancellationToken cancellationToken)
+    {
+        // Trimmed like the query is. Search comes last because it is the
+        // only part that can contain "_", so no two keys can be equal.
+        return await _cache.GetOrCreateAsync(
+            $"quotes_{page}_{size}_{author?.Trim()}_{search?.Trim()}",
+            async token =>
+            {
+                var quotes = await GetAllAsync(page, size, search, author, token);
+                return quotes.Select(QuoteResponse.From).ToList();
+            },
+            tags: [ListCacheTag],
+            cancellationToken: cancellationToken);
     }
 
     // Read with Dapper. Every other operation in this repository still
@@ -121,6 +156,12 @@ public class QuoteRepository : IQuoteRepository
                 cancellationToken);
     }
 
+    /// <summary>
+    /// Adds a new quote to the database and returns the created quote.
+    /// </summary>
+    /// <param name="quote">The quote to add.</param>
+    /// <param name="cancellationToken">Cancellation token for async operations.</param>
+    /// <returns>The created quote.</returns>
     public async Task<Quote> AddAsync(
         Quote quote,
         CancellationToken cancellationToken) // cancellation token for async operations
@@ -132,6 +173,8 @@ public class QuoteRepository : IQuoteRepository
             "Created quote with ID {QuoteId}",
             quote.Id);
 
+        await ClearListCacheAsync();
+
         return quote;
     }
 
@@ -139,18 +182,41 @@ public class QuoteRepository : IQuoteRepository
         int id,
         CancellationToken cancellationToken) // cancellation token for async operations
     {
-        // A single DELETE, without loading the row first.
+        // Soft delete: a single UPDATE, without loading the row first. The
+        // query filter skips quotes that are already deleted, so of two
+        // simultaneous deletes only one returns true.
         var deleted = await _context.Quotes
             .Where(q => q.Id == id)
-            .ExecuteDeleteAsync(cancellationToken);
+            .ExecuteUpdateAsync(
+                set => set.SetProperty(q => q.IsDeleted, true),
+                cancellationToken);
 
         if (deleted == 0)
             return false;
 
         _logger.LogInformation(
-            "Deleted quote with ID {QuoteId}",
+            "Soft-deleted quote with ID {QuoteId}",
             id);
 
+        await ClearListCacheAsync();
+
         return true;
+    }
+
+    // Called after the change is saved. It takes no cancellation token: if
+    // the client disconnects now, the old lists must still be cleared.
+    private async Task ClearListCacheAsync()
+    {
+        try
+        {
+            await _cache.RemoveByTagAsync(ListCacheTag);
+        }
+        catch (Exception ex)
+        {
+            // Redis is down. The change is already saved, so the request must
+            // not fail. This instance's memory is cleared before Redis is
+            // called; old lists in Redis stay until they expire.
+            _logger.LogWarning(ex, "Could not clear the quote list cache in Redis");
+        }
     }
 }

@@ -121,7 +121,7 @@ public class QuoteListEndpointTests : IntegrationTestBase
 
         foreach (var fragment in new[]
                  {
-                     "SELECT [q].[Id], [q].[Author], [q].[CreatedAt], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]",
+                     "SELECT [q].[Id], [q].[Author], [q].[CreatedAt], [q].[IsDeleted], [q].[OwnerId], [q].[OwnerIssuer], [q].[Text]",
                      "FROM [Quotes] AS [q]",
                      "ORDER BY [q].[Id]",
                      "ROWS FETCH NEXT"

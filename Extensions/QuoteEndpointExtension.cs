@@ -44,10 +44,11 @@ public static class QuoteEndpointExtensions
         if (errors.Count > 0)
             return Results.ValidationProblem(errors);
 
-        var quotes = await repository.GetAllAsync(
+        // From the cache, or from the database if the page is not cached yet.
+        var quotes = await repository.GetPageAsync(
             page, size, search, author, cancellationToken);
 
-        return Results.Ok(quotes.Select(QuoteResponse.From));
+        return Results.Ok(quotes);
     }
 
     // GET /api/quotes/{id}

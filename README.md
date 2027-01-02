@@ -34,7 +34,13 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), a SQL Server 
    dotnet ef database update --project QuotesApi.csproj --connection "<your local connection string>"
    ```
 
-3. Start the API:
+3. Optional: start Redis, the second level of the quote list cache. Without it the API still works:
+
+   ```bash
+   docker run -d --name quotes-redis -p 127.0.0.1:6379:6379 redis:7-alpine
+   ```
+
+4. Start the API:
 
    ```bash
    dotnet run --project QuotesApi.csproj --launch-profile http
@@ -49,7 +55,7 @@ You need the [.NET 10 SDK](https://dotnet.microsoft.com/download), a SQL Server 
 | `GET /api/quotes` | Anyone | List quotes: `page`, `size` (1 to 100), `search`, `author` |
 | `GET /api/quotes/{id}` | Anyone | One quote |
 | `POST /api/quotes` | Signed in | Add a quote |
-| `DELETE /api/quotes/{id}` | The quote's owner | Delete a quote |
+| `DELETE /api/quotes/{id}` | The quote's owner | Delete a quote. The row is kept (`IsDeleted`), but no endpoint returns it |
 | `GET /api/collections` | Signed in | Your collections |
 | `GET /api/collections/{id}` | The collection's owner | One collection with its quotes |
 | `POST /api/collections` | Signed in | Create a collection |
@@ -111,6 +117,7 @@ Set these in `appsettings.json`, user secrets or environment variables (`Jwt__Si
 | `Email:AppUrl` | empty | The UI's address, for the button in the email |
 | `ServiceBus:FullyQualifiedNamespace` | empty | Turns on registration events, the welcome email and the audit. See [Service Bus](#service-bus) |
 | `ServiceBus:ConsumersPerSubscription` | 2 | Competing consumers per subscription, in each app instance |
+| `Redis:ConnectionString` | empty (local: `127.0.0.1:6379`) | Second level of the quote list cache. Empty: memory only |
 | `Gateway:Required` | `false` | `true` in production: only the gateway may call `/api` |
 | `KeyVault:VaultUri` | empty | Reads settings from Azure Key Vault when set |
 | `ApplicationInsights:ConnectionString` | empty | Sends logs and traces to Azure when set |

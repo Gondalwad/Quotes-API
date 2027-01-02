@@ -15,6 +15,8 @@ using QuotesApi.Features.Collections.Queries;
 using QuotesApi.Middleware;
 using QuotesApi.Emailer;
 using QuotesApi.Messaging;
+using Microsoft.Extensions.Caching.Hybrid;
+using StackExchange.Redis;
 namespace QuotesApi.Extensions;
 
 public static class InfrastructureExtensions
@@ -58,6 +60,44 @@ public static class InfrastructureExtensions
         // workers consume them in the background.
         services.AddEmailer(configuration);
         services.AddMessaging(configuration);
+
+        // Caches the quote list: memory (L1), then Redis (L2), then the
+        // database. HybridCache also has stampede protection: simultaneous
+        // requests for the same missing key share one database query.
+        // This is per instance. So is clearing: HybridCache reads a tag's
+        // clear time from Redis only once, so another running instance can
+        // keep using an old list from Redis until Expiration. The API runs
+        // as one instance; solve this before raising scaleMaxReplicas.
+        services.AddHybridCache(options =>
+        {
+            options.DefaultEntryOptions = new HybridCacheEntryOptions
+            {
+                LocalCacheExpiration = TimeSpan.FromMinutes(1), // L1: in memory
+                Expiration = TimeSpan.FromMinutes(30)           // L2: Redis
+            };
+        });
+
+        // HybridCache uses the registered distributed cache as its L2.
+        // Without a connection string only L1 is used.
+        var redisConnection = configuration["Redis:ConnectionString"];
+        if (!string.IsNullOrWhiteSpace(redisConnection))
+        {
+            // If Redis is down the API must still start and answer from the
+            // database, so commands fail at once instead of waiting.
+            var redis = ConfigurationOptions.Parse(redisConnection);
+            redis.AbortOnConnectFail = false;
+            redis.ConnectTimeout = 1000;
+            redis.AsyncTimeout = 1000;
+            redis.BacklogPolicy = BacklogPolicy.FailFast;
+
+            services.AddStackExchangeRedisCache(options =>
+            {
+                options.ConfigurationOptions = redis;
+                // Change the version when QuoteResponse changes, so a new
+                // release does not read entries in the old format.
+                options.InstanceName = "quotes-api:v1:";
+            });
+        }
 
         // Typed "Jwt" section. Same as services.Configure<JwtOptions>(...),
         // plus validation that fails at startup instead of on first login.
